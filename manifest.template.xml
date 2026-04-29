@@ -6,7 +6,7 @@
   <Version>1.0.0.0</Version>
   <ProviderName>Word AI Redliner</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
-  <DisplayName DefaultValue=" "/>
+  <DisplayName DefaultValue="Word AI Redliner"/>
   <Description DefaultValue="AI-powered contract review and editing for Microsoft Word with word-level tracked changes"/>
   <IconUrl DefaultValue="${PROTOCOL}://${HOST}:${PORT}/assets/icon-64.png"/>
   <HighResolutionIconUrl DefaultValue="${PROTOCOL}://${HOST}:${PORT}/assets/icon-80.png"/>
