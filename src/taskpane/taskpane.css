@@ -590,10 +590,12 @@ section {
     border-bottom: 2px solid var(--border-color);
     margin-bottom: var(--spacing-md);
     gap: 0;
+    overflow-x: auto;
+    flex-wrap: wrap;
 }
 
 .prompt-tab {
-    flex: 1;
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: center;

@@ -172,7 +172,14 @@ export function stripChunkDelimiters(text, log) {
  * @returns {{ url: string, headers: object }}
  */
 function buildRequestConfig(config) {
-  const url = config.url.replace(/\/+$/, '') + '/v1/chat/completions';
+  let baseUrl = config.url.replace(/\/+$/, '');
+
+  // For OpenAI, use the full external API URL directly (no proxy)
+  // For Ollama/vLLM, use the local proxy paths
+  const url = baseUrl.startsWith('http')
+    ? baseUrl + '/v1/chat/completions'  // OpenAI: https://api.openai.com
+    : baseUrl + '/v1/chat/completions';  // Local proxies: /ollama, /vllm
+
   const headers = { 'Content-Type': 'application/json' };
   if (config.apiKey) {
     headers['Authorization'] = `Bearer ${config.apiKey}`;
@@ -313,7 +320,10 @@ export async function sendMessages(config, messages, log, signal, timeoutMs = 12
  * @throws {Error} On non-ok HTTP response or network failure
  */
 export async function testConnection(config) {
-  const url = config.url.replace(/\/+$/, '') + '/v1/models';
+  let baseUrl = config.url.replace(/\/+$/, '');
+  const url = baseUrl.startsWith('http')
+    ? baseUrl + '/v1/models'  // OpenAI: https://api.openai.com
+    : baseUrl + '/v1/models';  // Local proxies: /ollama, /vllm
 
   const headers = { Accept: 'application/json' };
   if (config.apiKey) {
@@ -327,7 +337,20 @@ export async function testConnection(config) {
   }
 
   const data = await response.json();
-  const models = (data.data || []).map((m) => ({ id: m.id }));
+  let models = (data.data || []).map((m) => ({ id: m.id }));
+
+  // For OpenAI, filter to only chat models (exclude embeddings, moderation, whisper, etc.)
+  if (baseUrl.startsWith('http')) {
+    models = models.filter(m =>
+      m.id.includes('gpt-4') ||
+      m.id.includes('gpt-3.5') ||
+      m.id.includes('o1') ||
+      m.id.includes('o3') ||
+      m.id.includes('claude') ||
+      m.id.includes('gemini')
+    );
+  }
+
   return { connected: true, models };
 }
 

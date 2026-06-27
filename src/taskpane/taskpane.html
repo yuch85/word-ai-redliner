@@ -41,6 +41,9 @@
                     <span class="tab-dot" id="dot-summary"></span>
                     Summary
                 </button>
+                <button role="tab" id="tab-compare" aria-selected="false" aria-controls="panel-compare" class="prompt-tab" tabindex="-1">
+                    Compare
+                </button>
             </div>
 
             <!-- Context Panel -->
@@ -164,6 +167,40 @@
                     </button>
                 </div>
             </div>
+
+            <!-- Compare Panel -->
+            <div role="tabpanel" id="panel-compare" aria-labelledby="tab-compare" hidden>
+                <div class="compare-info">
+                    <p><strong>Compare Versions:</strong> Upload a Word document or paste text to compare.</p>
+                </div>
+
+                <!-- File Upload Section -->
+                <div class="form-group">
+                    <label for="compareFile1">Earlier Word Document:</label>
+                    <input type="file" id="compareFile1" class="form-control" accept=".docx" />
+                </div>
+                <div class="form-group">
+                    <label for="compareFile2">Later Word Document:</label>
+                    <input type="file" id="compareFile2" class="form-control" accept=".docx" />
+                    <small class="help-text">Select two .docx files, or paste both text versions below.</small>
+                </div>
+
+                <!-- Text Paste Section -->
+                <div class="compare-divider" style="margin: 15px 0; text-align: center; color: #999; font-size: 12px;">OR</div>
+                <div class="form-group">
+                    <label for="compareText1">Earlier Version (Base):</label>
+                    <textarea id="compareText1" class="form-control" rows="6" placeholder="Paste the earlier/base version here..."></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="compareText2">Later Version (Comparison):</label>
+                    <textarea id="compareText2" class="form-control" rows="6" placeholder="Paste the later/comparison version here..."></textarea>
+                </div>
+                <div class="panel-action-buttons">
+                    <button id="compareDocsBtn" class="btn btn-primary panel-action-btn full-width">
+                        Compare Versions →
+                    </button>
+                </div>
+            </div>
         </section>
 
         <!-- Main Actions -->
@@ -198,6 +235,7 @@
                 <div class="form-group">
                     <label for="backendSelect">LLM Backend:</label>
                     <select id="backendSelect" class="form-control">
+                        <option value="openai">ChatGPT (OpenAI)</option>
                         <option value="ollama">Ollama</option>
                         <option value="vllm">vLLM</option>
                     </select>
@@ -210,12 +248,12 @@
                 </div>
                 <div class="form-group">
                     <label for="endpointUrl">Endpoint URL:</label>
-                    <input type="text" id="endpointUrl" class="form-control" placeholder="e.g., /ollama or /vllm">
-                    <small class="help-text">Proxy path for the selected backend</small>
+                    <input type="text" id="endpointUrl" class="form-control" placeholder="e.g., /ollama, /vllm, or https://api.openai.com">
+                    <small class="help-text">Selections and document text are sent to the selected backend.</small>
                 </div>
                 <div class="form-group">
                     <label for="apiKey">API Key (Optional):</label>
-                    <input type="password" id="apiKey" class="form-control" placeholder="Leave blank for local Ollama">
+                    <input type="password" id="apiKey" class="form-control" placeholder="Required for OpenAI; leave blank for local backends">
                 </div>
                 <div class="form-group checkbox-group">
                     <label>

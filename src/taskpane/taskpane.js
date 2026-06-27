@@ -17,6 +17,7 @@ import { extractContext } from '../lib/context-extractor.js';
 import { processChunksParallel } from '../lib/orchestrator.js';
 import { bookmarkChunkRanges, applyChunkResults, cleanupBookmarks } from '../lib/reassembler.js';
 import { CATEGORY, SCOPE } from '../lib/panel-actions.js';
+import { extractTextFromDocxFile, createComparisonDocument } from '../lib/document-comparison.js';
 
 // Global configuration (defaults from env, overridable via UI/localStorage)
 let config = {
@@ -30,6 +31,11 @@ let config = {
     commentGranularity: 0,
     includeCommentsInSelection: false,
     backends: {
+        openai: {
+            url: 'https://api.openai.com',
+            apiKey: '',
+            model: 'gpt-4o'
+        },
         ollama: {
             url: process.env.DEFAULT_OLLAMA_URL || '/ollama',
             apiKey: '',
@@ -281,6 +287,10 @@ function initialize() {
     document.getElementById("clearLogsBtn").onclick = clearLogs;
     document.getElementById("settingsToggle").onclick = toggleSettings;
     document.getElementById("runVerificationBtn").onclick = runVerification;
+    document.getElementById("compareDocsBtn").onclick = handleCompareDocuments;
+    document.getElementById("compareFile1").addEventListener('change', handleCompareFileUpload);
+    document.getElementById("compareFile2").addEventListener('change', handleCompareFileUpload);
+    document.getElementById("tab-compare").onclick = () => switchTab('compare');
     document.getElementById("backendSelect").onchange = handleBackendSwitch;
 
     // Auto-save settings on every change (no Save button needed)
@@ -486,8 +496,8 @@ function saveSettings() {
     config.backend = backend;
     config.backends[backend].url = endpointUrl || config.backends[backend].url;
     config.backends[backend].apiKey = apiKey;
-    // Only update model for Ollama -- vLLM model is read-only
-    if (backend === 'ollama') {
+    // vLLM model is read-only; local/OpenAI dropdown values are user-selected.
+    if (backend !== 'vllm') {
         config.backends[backend].model = selectedModel || config.backends[backend].model;
     }
     config.trackChangesEnabled = trackChanges;
@@ -531,8 +541,9 @@ function updateUIFromConfig() {
         modelSelect.appendChild(option);
         modelSelect.disabled = true;
     } else {
-        // Ollama: enable dropdown (models populated by testConnectionUI)
+        // Ollama & OpenAI: enable dropdown (models populated by testConnectionUI)
         modelSelect.disabled = false;
+        modelSelect.value = backendConfig.model;
     }
 
     const richnessSelect = document.getElementById('docRichnessSelect');
@@ -687,12 +698,15 @@ function handleCategoryPromptSelect(category, promptId) {
 function switchTab(category) {
     if (category === currentTab) return;
 
-    // Save current textarea content before switching
-    const currentTextarea = document.getElementById(`promptTextarea-${currentTab}`);
-    unsavedText[currentTab] = currentTextarea.value;
+    // Save current textarea content before switching (skip for compare tab)
+    if (currentTab !== 'compare') {
+        const currentTextarea = document.getElementById(`promptTextarea-${currentTab}`);
+        unsavedText[currentTab] = currentTextarea.value;
+    }
 
     // Update tab bar ARIA and styles
-    for (const cat of CATEGORIES) {
+    const allTabs = [...CATEGORIES, 'compare'];
+    for (const cat of allTabs) {
         const tabBtn = document.getElementById(`tab-${cat}`);
         const panel = document.getElementById(`panel-${cat}`);
         const isTarget = (cat === category);
@@ -710,9 +724,11 @@ function switchTab(category) {
 
     currentTab = category;
 
-    // Restore textarea content for new tab
-    const newTextarea = document.getElementById(`promptTextarea-${category}`);
-    newTextarea.value = unsavedText[category];
+    // Restore textarea content for new tab (skip for compare tab)
+    if (category !== 'compare') {
+        const newTextarea = document.getElementById(`promptTextarea-${category}`);
+        newTextarea.value = unsavedText[category];
+    }
 
     // Phase 05.1: defensive update — buttons in non-visible panels are
     // hidden but cheap to update.
@@ -729,28 +745,29 @@ function switchTab(category) {
  * @param {KeyboardEvent} e
  */
 function handleTabKeydown(e) {
-    const currentIndex = CATEGORIES.indexOf(currentTab);
+    const tabOrder = [...CATEGORIES, 'compare'];
+    const currentIndex = tabOrder.indexOf(currentTab);
     let newIndex = currentIndex;
 
     switch (e.key) {
         case 'ArrowRight':
-            newIndex = (currentIndex + 1) % CATEGORIES.length;
+            newIndex = (currentIndex + 1) % tabOrder.length;
             break;
         case 'ArrowLeft':
-            newIndex = (currentIndex - 1 + CATEGORIES.length) % CATEGORIES.length;
+            newIndex = (currentIndex - 1 + tabOrder.length) % tabOrder.length;
             break;
         case 'Home':
             newIndex = 0;
             break;
         case 'End':
-            newIndex = CATEGORIES.length - 1;
+            newIndex = tabOrder.length - 1;
             break;
         default:
             return; // Don't prevent default for other keys
     }
 
     e.preventDefault();
-    const newCategory = CATEGORIES[newIndex];
+    const newCategory = tabOrder[newIndex];
     document.getElementById(`tab-${newCategory}`).focus();
     switchTab(newCategory);
 }
@@ -1097,7 +1114,7 @@ async function testConnectionUI() {
     const indicator = document.getElementById("statusIndicator");
     const statusText = document.getElementById("statusText");
     const backendConfig = getActiveBackendConfig();
-    const backendLabel = config.backend === 'vllm' ? 'vLLM' : 'Ollama';
+    const backendLabel = config.backend === 'openai' ? 'ChatGPT' : (config.backend === 'vllm' ? 'vLLM' : 'Ollama');
 
     indicator.className = "status-indicator";
     statusText.textContent = "Connecting...";
@@ -1112,15 +1129,18 @@ async function testConnectionUI() {
         // Populate model dropdown
         populateModels(result.models);
 
+        const modelSelect = document.getElementById("modelSelect");
         if (config.backend === 'vllm') {
             // vLLM: set model to configured value as read-only
-            const modelSelect = document.getElementById("modelSelect");
             modelSelect.innerHTML = '';
             const option = document.createElement('option');
             option.value = backendConfig.model;
             option.textContent = backendConfig.model;
             modelSelect.appendChild(option);
             modelSelect.disabled = true;
+        } else if (config.backend === 'openai') {
+            // OpenAI: enable dropdown for user selection
+            modelSelect.disabled = false;
         }
     } catch (error) {
         indicator.classList.add("error");
@@ -1919,4 +1939,76 @@ function addLogWithRetry(message, type, retryCallback) {
 
 function clearLogs() {
     document.getElementById("logs").innerHTML = "";
+}
+
+// ============================================================================
+// DOCUMENT COMPARISON
+// ============================================================================
+
+/**
+ * Handles the document comparison workflow.
+ * Reads two selected .docx files, extracts text, computes diff, creates comparison document.
+ */
+async function handleCompareDocuments() {
+    const earlierFileInput = document.getElementById('compareFile1');
+    const laterFileInput = document.getElementById('compareFile2');
+    const text1Textarea = document.getElementById('compareText1').value.trim();
+    const text2Textarea = document.getElementById('compareText2').value.trim();
+
+    let text1, text2;
+
+    // Method 1: Compare two uploaded DOCX files.
+    if (earlierFileInput.files.length > 0 || laterFileInput.files.length > 0) {
+        if (earlierFileInput.files.length === 0 || laterFileInput.files.length === 0) {
+            addLog('Please select both earlier and later Word documents, or paste both text versions.', 'warning');
+            return;
+        }
+
+        try {
+            addLog('Extracting document text from uploaded files...', 'info');
+            text1 = await extractTextFromDocxFile(earlierFileInput.files[0]);
+            text2 = await extractTextFromDocxFile(laterFileInput.files[0]);
+
+            addLog(`Earlier document loaded (${text1.length} chars)`, 'info');
+            addLog(`Later document loaded (${text2.length} chars)`, 'info');
+            await createComparisonDocument(text1, text2, addLog);
+            return;
+        } catch (error) {
+            addLog(`File extraction failed: ${error.message}`, 'error');
+            return;
+        }
+    }
+
+    // Method 2: Manual text paste
+    if (!text1Textarea || !text2Textarea) {
+        addLog('Please either upload a file with versions or paste both text versions', 'warning');
+        return;
+    }
+
+    try {
+        addLog(`Version 1 loaded (${text1Textarea.length} chars)`, 'info');
+        addLog(`Version 2 loaded (${text2Textarea.length} chars)`, 'info');
+        await createComparisonDocument(text1Textarea, text2Textarea, addLog);
+    } catch (error) {
+        addLog(`Comparison failed: ${error.message}`, 'error');
+        console.error('Document comparison error:', error);
+    }
+}
+
+/**
+ * Handle file upload - extract text and populate version selectors
+ */
+async function handleCompareFileUpload(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    try {
+        const label = event.target.id === 'compareFile1' ? 'Earlier document' : 'Later document';
+        addLog(`Reading ${label.toLowerCase()}...`, 'info');
+        const text = await extractTextFromDocxFile(file);
+        addLog(`${label} loaded (${text.length} chars)`, 'info');
+    } catch (error) {
+        addLog(`Failed to read document: ${error.message}`, 'error');
+        event.target.value = '';
+    }
 }
