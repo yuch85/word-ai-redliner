@@ -121,8 +121,28 @@ describe('buildConversationHistory', () => {
     expect(history[0].content).toBe('large');
     expect(history[1].content.startsWith('x')).toBe(true);
     expect(history[1].content.endsWith(' [trimmed]')).toBe(true);
+    expect(history.reduce((sum, message) => sum + estimateTokens(message.content), 0)).toBeLessThanOrEqual(3808);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('was truncated'), 'info');
     expect(log).toHaveBeenCalledWith(expect.stringContaining('older turn(s) omitted'), 'info');
+  });
+
+  test('bounds a mixed-language turn with several long messages and preserves the short reply', () => {
+    const config = { contextBudgetTokens: 12000 };
+    const records = freeze([user('字'.repeat(5000)), assistant('ok'), assistant('a🙂'.repeat(10000))]);
+    const history = buildConversationHistory(records, { config });
+    expect(history.map((message) => message.role)).toEqual(['user', 'assistant', 'assistant']);
+    expect(history[0].content).toMatch(/^字+ \[trimmed\]$/);
+    expect(history[1].content).toBe('ok');
+    expect(history[2].content).toMatch(/^(?:a🙂)+a? \[trimmed\]$/u);
+    expect(history.reduce((sum, message) => sum + estimateTokens(message.content), 0)).toBeLessThanOrEqual(3808);
+  });
+
+  test('keeps the question and most recent replies when even one token per message exceeds the budget', () => {
+    const records = [user('Q'), ...Array.from({ length: 1100 }, () => assistant('ok')), assistant('end')];
+    const history = buildConversationHistory(records, { config: { contextBudgetTokens: 1000 } });
+    expect(history).toHaveLength(1000);
+    expect(history[0].content).toBe('Q');
+    expect(history.at(-1).content).toBe('end');
   });
 
   test('does not log or trim turns at the exact budget', () => {

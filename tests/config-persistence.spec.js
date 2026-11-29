@@ -346,5 +346,6 @@ describe('contextBudgetTokens normalization', () => {
         }
         expect(normalizeConfig(defaultConfig(), { contextBudgetTokens: 5_000_000 }).contextBudgetTokens).toBe(2_000_000);
         expect(normalizeConfig(defaultConfig(), { contextBudgetTokens: 999.6 }).contextBudgetTokens).toBe(1000);
+        expect(normalizeConfig(defaultConfig(), { contextBudgetTokens: 0.1 }).contextBudgetTokens).toBe(1000);
     });
 });

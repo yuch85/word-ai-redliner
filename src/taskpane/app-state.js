@@ -13,6 +13,7 @@
 
 import { PromptManager } from '../lib/prompt-manager.js';
 import { CommentQueue } from '../lib/comment-queue.js';
+import { DEFAULT_HISTORY_BUDGET_TOKENS, normalizeContextBudget } from '../lib/conversation-history.js';
 import { KNOWN_PROVIDERS, defaultProviderConfig } from '../lib/providers.js';
 import {
     KNOWN_IMAGE_PROVIDERS, defaultImageProviderConfig, imageSizesFor, DEFAULT_IMAGE_SIZE,
@@ -48,7 +49,7 @@ export function defaultConfig() {
         // Chat-history allowance per request, in estimated tokens (CJK-aware).
         // conversation-history.js holds a reserve back for the current
         // request + output; raise it for 200K–1M-context models.
-        contextBudgetTokens: 128_000,
+        contextBudgetTokens: DEFAULT_HISTORY_BUDGET_TOKENS,
         autoApplyChanges: false,
         providers: defaultProviderConfig(),
         // Text-to-image generation for illustration turns. Disabled by default:
@@ -248,7 +249,7 @@ export function normalizeConfig(defaults, parsedInput) {
         out.mcpStepBudget = Math.min(Math.round(parsed.mcpStepBudget), 48);
     }
     if (Number.isFinite(parsed.contextBudgetTokens) && parsed.contextBudgetTokens > 0) {
-        out.contextBudgetTokens = Math.min(Math.round(parsed.contextBudgetTokens), 2_000_000);
+        out.contextBudgetTokens = normalizeContextBudget(parsed.contextBudgetTokens);
     }
     if (typeof parsed.autoApplyChanges === 'boolean') {
         out.autoApplyChanges = parsed.autoApplyChanges;

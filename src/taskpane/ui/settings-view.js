@@ -38,7 +38,7 @@ import { parseSkillPackage } from '../../lib/skill-package.js';
 import { connectMcpServer } from '../../lib/mcp-client.js';
 import { importServerPrompts } from '../../lib/mcp-tools.js';
 import { TOOL_LOOP_LIMITS } from '../../lib/tool-registry.js';
-import { DEFAULT_HISTORY_BUDGET_TOKENS } from '../../lib/conversation-history.js';
+import { normalizeContextBudget } from '../../lib/conversation-history.js';
 import { loadImportedSkills, addImportedSkill, removeImportedSkill } from '../../lib/skill-store.js';
 import { appState, getActiveBackendConfig, getActiveImageConfig, persistSettings } from '../app-state.js';
 import { BUILTIN_SKILLS, RESERVED_MCP_SKILL } from '../skills.js';
@@ -1594,14 +1594,9 @@ function initMcpStepBudget() {
 function initContextBudget() {
     const input = document.getElementById('contextBudgetInput');
     if (!input) return;
-    const configured = () => (Number.isFinite(appState.config.contextBudgetTokens) && appState.config.contextBudgetTokens > 0
-        ? appState.config.contextBudgetTokens : DEFAULT_HISTORY_BUDGET_TOKENS);
-    input.value = String(configured());
+    input.value = String(normalizeContextBudget(appState.config.contextBudgetTokens));
     input.addEventListener('change', () => {
-        const value = Number(input.value);
-        appState.config.contextBudgetTokens = Number.isFinite(value) && value > 0
-            ? Math.min(Math.round(value), 2_000_000)
-            : DEFAULT_HISTORY_BUDGET_TOKENS;
+        appState.config.contextBudgetTokens = normalizeContextBudget(input.valueAsNumber);
         input.value = String(appState.config.contextBudgetTokens);
         saveSettings();
     });
