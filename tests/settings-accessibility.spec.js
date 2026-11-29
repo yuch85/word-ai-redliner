@@ -17,6 +17,14 @@ beforeEach(() => {
 });
 afterEach(() => { closeSettings(); });
 
+test('the history budget input displays and persists the supported minimum', () => {
+    const input = document.getElementById('contextBudgetInput');
+    input.value = '12';
+    input.dispatchEvent(new Event('change'));
+    expect(input.value).toBe(input.min);
+    expect(JSON.parse(localStorage.getItem('wordAI.config')).contextBudgetTokens).toBe(Number(input.min));
+});
+
 test('real taskpane markup integrates IME send, DOM confirmation and Settings entry', async () => {
     const { initInputBar } = require('../src/taskpane/ui/input-bar.js');
     const onSubmit = jest.fn();

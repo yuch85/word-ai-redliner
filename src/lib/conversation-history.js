@@ -32,6 +32,10 @@ const MAX_ATTACHMENTS = 8;
 /** CJK blocks (Hangul, kana, CJK unified/compatibility, full-width forms). */
 const CJK_CHAR_RE = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/;
 
+function quarterTokens(character) {
+    return CJK_CHAR_RE.test(character) ? 4 : character.length;
+}
+
 /**
  * Estimates the token count of a string (see module docblock).
  * @param {unknown} value
@@ -40,11 +44,14 @@ const CJK_CHAR_RE = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00
 export function estimateTokens(value) {
     const text = typeof value === 'string' ? value : '';
     if (!text) return 0;
-    let cjkChars = 0;
-    for (const ch of text) {
-        if (CJK_CHAR_RE.test(ch)) cjkChars++;
-    }
-    return cjkChars + Math.ceil((text.length - cjkChars) / 4);
+    let units = 0;
+    for (const ch of text) units += quarterTokens(ch);
+    return Math.ceil(units / 4);
+}
+
+export function normalizeContextBudget(value) {
+    if (!Number.isFinite(value) || value <= 0) return DEFAULT_HISTORY_BUDGET_TOKENS;
+    return Math.min(Math.max(Math.round(value), MIN_HISTORY_BUDGET_TOKENS), MAX_HISTORY_BUDGET_TOKENS);
 }
 
 /**
@@ -56,13 +63,7 @@ export function estimateTokens(value) {
  * @returns {number} Effective history budget in estimated tokens
  */
 export function historyBudgetTokens(config) {
-    const raw = config && Number.isFinite(config.contextBudgetTokens)
-        ? config.contextBudgetTokens
-        : DEFAULT_HISTORY_BUDGET_TOKENS;
-    const budget = Math.min(
-        Math.max(Math.round(raw), MIN_HISTORY_BUDGET_TOKENS),
-        MAX_HISTORY_BUDGET_TOKENS,
-    );
+    const budget = normalizeContextBudget(config?.contextBudgetTokens);
     return Math.max(MIN_HISTORY_BUDGET_TOKENS, budget - REQUEST_RESERVE_TOKENS);
 }
 
@@ -75,23 +76,41 @@ function turnTokens(turn) {
     return turn.reduce((sum, message) => sum + estimateTokens(message.content), 0);
 }
 
-/** Truncates content to the token budget, keeping the head, marking the cut. */
+/** Keep a prefix of whole code points and charge the truncation marker to the budget. */
 function fitToTokens(content, budgetTokens) {
-    const total = estimateTokens(content);
-    if (total <= budgetTokens) return content;
-    let end = Math.max(1, Math.floor(content.length * (budgetTokens / total)));
-    while (end > 1 && estimateTokens(content.slice(0, end)) > budgetTokens) {
-        end = Math.max(1, end - Math.max(64, Math.floor(end / 8)));
+    const marker = budgetTokens < 4 ? '…' : ' [trimmed]';
+    let remaining = budgetTokens * 4 - marker.length;
+    let end = 0;
+    for (const ch of content) {
+        remaining -= quarterTokens(ch);
+        if (remaining < 0) break;
+        end += ch.length;
     }
-    return content.slice(0, end).trimEnd() + ' [trimmed]';
+    return content.slice(0, end).trimEnd() + marker;
+}
+
+function trimOversizedTurn(turn, budgetTokens) {
+    // Each nonempty message costs at least one token. Keep the opening
+    // message and the most recent replies if even that minimum cannot fit.
+    if (turn.length > budgetTokens) turn.splice(1, turn.length - budgetTokens);
+
+    // Fit short messages first, then share the rest among the longer ones.
+    // Sorting references for allocation leaves the conversation order intact.
+    const bySize = turn.map(message => ({ message, tokens: estimateTokens(message.content) }))
+        .sort((a, b) => a.tokens - b.tokens);
+    let remaining = budgetTokens;
+    for (const [i, { message, tokens }] of bySize.entries()) {
+        const allowance = Math.floor(remaining / (bySize.length - i));
+        if (tokens > allowance) message.content = fitToTokens(message.content, allowance);
+        remaining -= Math.min(tokens, allowance);
+    }
 }
 
 /**
  * Keeps a contiguous suffix of whole turns within the token budget. The most
  * recent turn is always kept — dropping it would strand the model without its
  * immediate context, the exact continuity bug this module exists to fix — so
- * an oversized latest turn is truncated (oldest message first kept whole,
- * newest truncated) instead of dropped.
+ * an oversized latest turn is truncated to fit.
  * @param {Array<{role: 'user'|'assistant', content: string}>} messages - Freshly built, mutable
  * @param {number} budgetTokens
  * @param {function(string): void} [onTrim]
@@ -106,21 +125,11 @@ function recentTurns(messages, budgetTokens, onTrim) {
     if (turns.length === 0) return [];
 
     let start = turns.length - 1;
-    if (turnTokens(turns[start]) > budgetTokens) {
-        let remaining = budgetTokens;
-        for (let i = turns[start].length - 1; i >= 0 && remaining > 0; i--) {
-            const message = turns[start][i];
-            const tokens = estimateTokens(message.content);
-            if (tokens > remaining) {
-                message.content = fitToTokens(message.content, remaining);
-                remaining = 0;
-            } else {
-                remaining -= tokens;
-            }
-        }
+    let size = turnTokens(turns[start]);
+    if (size > budgetTokens) {
+        trimOversizedTurn(turns[start], budgetTokens);
         onTrim?.(`the latest turn exceeded the ${budgetTokens}-token history budget and was truncated`);
     }
-    let size = turnTokens(turns[start]);
     while (start > 0) {
         const length = turnTokens(turns[start - 1]);
         if (size + length > budgetTokens) break;
