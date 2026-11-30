@@ -25,6 +25,28 @@ test('the history budget input displays and persists the supported minimum', () 
     expect(JSON.parse(localStorage.getItem('wordAI.config')).contextBudgetTokens).toBe(Number(input.min));
 });
 
+test('the Appearance theme select applies and persists the theme', () => {
+    const select = document.getElementById('themeSelect');
+    expect(select.closest('#settingsPageGeneral')).not.toBeNull();
+    expect(select.value).toBe('auto');
+    select.value = 'dark';
+    select.dispatchEvent(new Event('change'));
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(JSON.parse(localStorage.getItem('wordAI.config')).theme).toBe('dark');
+    select.value = 'auto';
+    select.dispatchEvent(new Event('change'));
+    // jsdom has no Office theme or matchMedia: auto falls back to light.
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+});
+
+test('the real taskpane markup wraps the message list with the jump-to-latest button', () => {
+    const region = document.querySelector('.chat-scroll-region');
+    expect(region.querySelector('#chatMessages')).not.toBeNull();
+    const jump = region.querySelector('#jumpToLatestBtn');
+    expect(jump.hidden).toBe(true);
+    expect(jump.getAttribute('aria-label')).toBe('Jump to latest message');
+});
+
 test('real taskpane markup integrates IME send, DOM confirmation and Settings entry', async () => {
     const { initInputBar } = require('../src/taskpane/ui/input-bar.js');
     const onSubmit = jest.fn();

@@ -21,6 +21,7 @@ import {
 import { THINKING_LEVEL_VALUES } from '../lib/model-capabilities.js';
 import { TOOL_LOOP_LIMITS } from '../lib/tool-registry.js';
 import { providerRequestConfig, normalizeProviderProfiles } from '../lib/provider-profiles.js';
+import { THEME_PREFERENCES } from './ui/theme.js';
 
 const KNOWN_RICHNESS = ['plain', 'headings', 'structured'];
 const KNOWN_THINKING_LEVELS = THINKING_LEVEL_VALUES;
@@ -51,6 +52,9 @@ export function defaultConfig() {
         // request + output; raise it for 200K–1M-context models.
         contextBudgetTokens: DEFAULT_HISTORY_BUDGET_TOKENS,
         autoApplyChanges: false,
+        // Settings → Appearance: 'auto' follows the Office theme (or the OS
+        // color scheme when Office reports none); see ui/theme.js.
+        theme: 'auto',
         providers: defaultProviderConfig(),
         // Text-to-image generation for illustration turns. Disabled by default:
         // every preset needs a cloud API key, and an install that never
@@ -253,6 +257,9 @@ export function normalizeConfig(defaults, parsedInput) {
     }
     if (typeof parsed.autoApplyChanges === 'boolean') {
         out.autoApplyChanges = parsed.autoApplyChanges;
+    }
+    if (typeof parsed.theme === 'string' && THEME_PREFERENCES.includes(parsed.theme)) {
+        out.theme = parsed.theme;
     }
 
     // Image generation: validated field-by-field like `providers` above, and

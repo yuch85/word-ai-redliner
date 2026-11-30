@@ -25,9 +25,31 @@ import { renderTablePreview, sanitizeTablePreview, renderProposalItemOutcome } f
 import { newId, normalizeAttachments, normalizeCitations, normalizeMessage } from '../message-shape.js';
 import { renderMarkdown } from './markdown.js';
 import { buildCompletionSummary } from './completion-summary.js';
+import { copyText } from './clipboard.js';
 
 let _messagesEl = null;
 let _welcomeEl = null;
+let _jumpBtn = null;
+
+// Follow-the-stream state for the message list: streamed output keeps the
+// view pinned to the bottom only while the reader is already there. Scrolling
+// up to re-read earlier output disengages the follow and offers a "jump to
+// latest" button instead of yanking the view back on every token.
+const STICK_THRESHOLD_PX = 48;
+let _stickToBottom = true;
+// True while a smooth "jump to latest" animates: its intermediate scroll
+// events must not read as the reader scrolling away. Any wheel, touch, or
+// key input hands control back to the reader immediately.
+let _autoScrolling = false;
+
+// User actions on rendered messages (edit-and-resend, retry). Supplied once
+// by the bootstrap; messages render the matching buttons only when wired.
+let _messageActionHandlers = { onEdit: null, onRetry: null };
+
+// The user turn that the next assistant message answers. Set by
+// addUserMessage and consumed by createAssistantMessage, so system notes
+// (which have no preceding request) never offer Retry.
+let _pendingUserTurn = null;
 
 let _currentSessionId = null;
 let _currentSessionTitle = null;
@@ -131,11 +153,68 @@ function _proposalRecordFromMeta(p) {
 }
 
 /**
+ * Registers the message action callbacks.
+ *
+ * @param {object} handlers
+ * @param {function(string)} [handlers.onEdit] - Puts a past request back into
+ *   the composer for editing.
+ * @param {function(string)} [handlers.onRetry] - Re-sends a past request
+ *   whose answer failed or was cancelled.
+ */
+export function setMessageActionHandlers({ onEdit, onRetry } = {}) {
+    _messageActionHandlers = {
+        onEdit: typeof onEdit === 'function' ? onEdit : null,
+        onRetry: typeof onRetry === 'function' ? onRetry : null,
+    };
+}
+
+/**
  * Captures the chat containers. Called once at startup.
  */
 export function initChatView() {
     _messagesEl = document.getElementById('chatMessages');
     _welcomeEl = document.getElementById('welcome');
+    _stickToBottom = true;
+    _autoScrolling = false;
+    _pendingUserTurn = null;
+    _jumpBtn = null;
+    if (!_messagesEl) return;
+    _messagesEl.addEventListener('scroll', _onMessagesScroll, { passive: true });
+    for (const type of ['wheel', 'touchstart', 'keydown']) {
+        _messagesEl.addEventListener(type, () => { _autoScrolling = false; }, { passive: true });
+    }
+    _jumpBtn = document.getElementById('jumpToLatestBtn');
+    if (_jumpBtn) {
+        _jumpBtn.hidden = true;
+        _jumpBtn.addEventListener('click', () => {
+            _scrollToBottom({ force: true, smooth: true });
+            document.getElementById('chatInput')?.focus?.();
+        });
+    }
+}
+
+/** Distance from the bottom of the message list, in pixels. @private */
+function _distanceFromBottom() {
+    return _messagesEl.scrollHeight - _messagesEl.scrollTop - _messagesEl.clientHeight;
+}
+
+function _onMessagesScroll() {
+    const nearBottom = _distanceFromBottom() < STICK_THRESHOLD_PX;
+    if (_autoScrolling) {
+        if (nearBottom) _autoScrolling = false;
+        return;
+    }
+    _stickToBottom = nearBottom;
+    _setJumpVisible(!_stickToBottom);
+}
+
+function _setJumpVisible(visible) {
+    if (_jumpBtn) _jumpBtn.hidden = !visible;
+}
+
+/** True while the message list follows new output. */
+export function isFollowingLatest() {
+    return _stickToBottom;
 }
 
 /**
@@ -232,32 +311,41 @@ export function renderHistory(messages) {
         return;
     }
     hideWelcome();
+    let lastUser = null;
     for (const m of messages) {
         if (!m) continue;
         if (m.role === 'user') {
-            const bubble = document.createElement('div');
-            bubble.className = 'chat-message chat-message-user';
-            bubble.textContent = m.text || '';
             const meta = _normalizeAttachments(m.attachments);
-            if (meta.length > 0) {
-                bubble.appendChild(_renderAttachmentMarkers(meta));
-            }
-            _messagesEl.appendChild(bubble);
+            _messagesEl.appendChild(_buildUserBubble(m.text || '', meta));
+            lastUser = { text: m.text || '', hasAttachments: meta.length > 0 };
         } else {
-            _messagesEl.appendChild(_renderHistoricalAssistant(m));
+            _messagesEl.appendChild(_renderHistoricalAssistant(m, lastUser));
+            lastUser = null;
         }
     }
-    _scrollToBottom();
+    _scrollToBottom({ force: true });
 }
 
 /**
- * Scrolls the message list to the bottom.
+ * Scrolls the message list to the bottom when it is following the latest
+ * output. force (a new request, a restored session, the jump button) always
+ * scrolls and re-engages the follow.
  * @private
  */
-function _scrollToBottom() {
-    if (_messagesEl) {
-        _queueScroll(_messagesEl);
+function _scrollToBottom({ force = false, smooth = false } = {}) {
+    if (!_messagesEl) return;
+    if (force) _stickToBottom = true;
+    if (!_stickToBottom) {
+        _setJumpVisible(true);
+        return;
     }
+    _setJumpVisible(false);
+    if (smooth && typeof _messagesEl.scrollTo === 'function') {
+        _autoScrolling = _distanceFromBottom() >= STICK_THRESHOLD_PX;
+        _messagesEl.scrollTo({ top: _messagesEl.scrollHeight, behavior: 'smooth' });
+        return;
+    }
+    _queueScroll(_messagesEl);
 }
 
 // Streaming callbacks fire per token; every scrollTop write paired with a
@@ -308,14 +396,10 @@ function _renderCompletionSummary(element, message) {
  */
 export function addUserMessage(text, attachments) {
     const meta = _normalizeAttachments(attachments);
-    const el = document.createElement('div');
-    el.className = 'chat-message chat-message-user';
-    _renderText(el, text);
-    if (meta.length > 0) {
-        el.appendChild(_renderAttachmentMarkers(meta));
-    }
+    const el = _buildUserBubble(String(text || ''), meta);
     _messagesEl.appendChild(el);
-    _scrollToBottom();
+    _scrollToBottom({ force: true });
+    _pendingUserTurn = { text: String(text || ''), hasAttachments: meta.length > 0 };
 
     if (_currentSessionId === null) {
         _currentSessionId = _generateSessionId();
@@ -335,6 +419,129 @@ export function addUserMessage(text, attachments) {
         attachments: meta,
         ts: new Date().toISOString(),
     });
+}
+
+/**
+ * Builds a user bubble: the literal request text, its attachment markers,
+ * and the Copy / Edit actions (revealed on hover or keyboard focus).
+ * @private
+ */
+function _buildUserBubble(text, attachmentMeta) {
+    const el = document.createElement('div');
+    el.className = 'chat-message chat-message-user';
+    _renderText(el, text);
+    if (attachmentMeta.length > 0) {
+        el.appendChild(_renderAttachmentMarkers(attachmentMeta));
+    }
+    const actions = [_copyAction(() => text, 'Copy request')];
+    if (_messageActionHandlers.onEdit && text.trim()) {
+        actions.push(_actionButton({
+            icon: 'edit',
+            label: 'Edit request',
+            onClick: () => _messageActionHandlers.onEdit?.(text),
+        }));
+    }
+    el.appendChild(_buildActionRow(actions));
+    el.classList.add('has-msg-actions');
+    return el;
+}
+
+// Inline 16px stroke icons; SVG keeps the buttons free of text content, so
+// message textContent (context export, tests) stays the message itself.
+const ACTION_ICONS = Object.freeze({
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    retry: '<polyline points="1 4 1 10 7 10"/><path d="M3.5 15a9 9 0 1 0 2.1-9.4L1 10"/>',
+});
+
+function _setActionIcon(button, icon) {
+    button.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ACTION_ICONS[icon]}</svg>`;
+}
+
+/** @private */
+function _actionButton({ icon, label, onClick, className = '' }) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `msg-action-btn${className ? ` ${className}` : ''}`;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.dataset.action = icon;
+    _setActionIcon(button, icon);
+    button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        onClick(button);
+    });
+    return button;
+}
+
+/**
+ * Copy button: reads the text at click time (a streamed answer can still
+ * change after its actions render) and confirms in place for 1.5s.
+ * @private
+ */
+function _copyAction(getText, label) {
+    let resetTimer = null;
+    return _actionButton({
+        icon: 'copy',
+        label,
+        onClick: async (button) => {
+            clearTimeout(resetTimer);
+            let ok = true;
+            try {
+                await copyText(String(getText() || ''));
+            } catch (_error) {
+                ok = false;
+            }
+            button.classList.toggle('is-confirmed', ok);
+            button.classList.toggle('is-failed', !ok);
+            if (ok) _setActionIcon(button, 'check');
+            const status = ok ? 'Copied' : 'Copy failed';
+            button.setAttribute('aria-label', status);
+            button.title = status;
+            resetTimer = setTimeout(() => {
+                button.classList.remove('is-confirmed', 'is-failed');
+                _setActionIcon(button, 'copy');
+                button.setAttribute('aria-label', label);
+                button.title = label;
+            }, 1500);
+        },
+    });
+}
+
+/** @private */
+function _buildActionRow(buttons) {
+    const row = document.createElement('div');
+    row.className = 'msg-actions';
+    row.setAttribute('role', 'toolbar');
+    row.setAttribute('aria-label', 'Message actions');
+    for (const button of buttons) row.appendChild(button);
+    return row;
+}
+
+/**
+ * Assistant actions: Copy for any answer with text, Retry when the answer
+ * failed or was cancelled and its request can be re-sent verbatim (requests
+ * with attachments cannot: only their metadata is kept).
+ * @private
+ */
+function _buildAssistantActions({ getText, failed, request }) {
+    const buttons = [];
+    if (String(getText() || '').trim()) buttons.push(_copyAction(getText, 'Copy answer'));
+    if (failed && request && !request.hasAttachments && request.text.trim() && _messageActionHandlers.onRetry) {
+        buttons.push(_actionButton({
+            icon: 'retry',
+            label: 'Retry request',
+            className: 'msg-action-retry',
+            onClick: () => _messageActionHandlers.onRetry?.(request.text),
+        }));
+    }
+    return buttons.length ? _buildActionRow(buttons) : null;
+}
+
+/** Cancelled turns end with this status (conversation.js). @private */
+function _isCancelledStatus(status) {
+    return /^Cancelled\b/.test(String(status || ''));
 }
 
 /** Keeps only display metadata from an attachment list. @private */
@@ -433,7 +640,7 @@ function _wrapProposalCard(card, meta, onStateChange) {
  * Renders an assistant message from saved history (no callbacks, no streaming).
  * @private
  */
-function _renderHistoricalAssistant(m) {
+function _renderHistoricalAssistant(m, request = null) {
     const el = document.createElement('div');
     el.className = 'chat-message chat-message-assistant';
     if (m.error) el.classList.add('chat-message-error');
@@ -486,6 +693,13 @@ function _renderHistoricalAssistant(m) {
     summary.className = 'msg-completion';
     _renderCompletionSummary(summary, m);
     el.appendChild(summary);
+
+    const actions = _buildAssistantActions({
+        getText: () => (m.error ? '' : m.text || ''),
+        failed: !!m.error || _isCancelledStatus(m.status),
+        request,
+    });
+    if (actions) el.appendChild(actions);
 
     return el;
 }
@@ -614,6 +828,8 @@ function requiresManualReview(meta) {
  * }}
  */
 export function createAssistantMessage() {
+    const request = _pendingUserTurn;
+    _pendingUserTurn = null;
     const sessionMessages = _currentSessionMessages;
     const isCurrentSession = () => sessionMessages === _currentSessionMessages;
     const el = document.createElement('div');
@@ -691,7 +907,7 @@ export function createAssistantMessage() {
     el.appendChild(extrasEl);
     el.appendChild(completionEl);
     _messagesEl.appendChild(el);
-    _scrollToBottom();
+    _scrollToBottom({ force: !!request });
 
     let streamed = '';
     let logLineCount = 0;
@@ -710,6 +926,37 @@ export function createAssistantMessage() {
     let finalized = false;
     let finalizedRecord = null;
     let bodyRenderFrame = null;
+    let actionsEl = null;
+    // Ticks the "Working… Ns" label once a second while the turn runs.
+    let workTimer = null;
+
+    function stopWorkTimer() {
+        if (workTimer !== null) clearInterval(workTimer);
+        workTimer = null;
+    }
+
+    function startWorkTimer() {
+        if (workTimer !== null || typeof setInterval !== 'function') return;
+        workTimer = setInterval(() => {
+            if (logCollapsed || finalized || !el.isConnected) {
+                stopWorkTimer();
+                return;
+            }
+            _renderWorklogToggle();
+        }, 1000);
+    }
+
+    /** (Re)builds the Copy / Retry row from the message's current state. */
+    function renderActions() {
+        const next = _buildAssistantActions({
+            getText: () => (lastError !== null ? '' : streamed),
+            failed: lastError !== null || _isCancelledStatus(lastStatus),
+            request,
+        });
+        if (actionsEl) actionsEl.remove();
+        actionsEl = next;
+        if (actionsEl) el.appendChild(actionsEl);
+    }
 
     function renderBody() {
         if (bodyRenderFrame !== null) cancelAnimationFrame(bodyRenderFrame);
@@ -730,7 +977,10 @@ export function createAssistantMessage() {
      * bootstrap so the session is re-persisted.
      */
     function _syncFinalizedProposals() {
-        if (finalized && isCurrentSession()) renderCompletion();
+        if (finalized && isCurrentSession()) {
+            renderCompletion();
+            renderActions();
+        }
         if (!finalizedRecord || !isCurrentSession()) return;
         finalizedRecord.text = streamed || '';
         finalizedRecord.status = lastStatus || '';
@@ -807,7 +1057,8 @@ export function createAssistantMessage() {
             const secs = Math.max(1, Math.round((Date.now() - logStartTime) / 1000));
             worklogToggle.textContent = `${chevron} Worked for ${secs}s · ${logLineCount} step${logLineCount === 1 ? '' : 's'}`;
         } else {
-            worklogToggle.textContent = `${chevron} Working…`;
+            const secs = logStartTime ? Math.floor((Date.now() - logStartTime) / 1000) : 0;
+            worklogToggle.textContent = secs >= 1 ? `${chevron} Working… ${secs}s` : `${chevron} Working…`;
         }
     }
 
@@ -851,6 +1102,7 @@ export function createAssistantMessage() {
                 worklogEl.style.display = '';
                 worklogLines.style.display = '';
                 _renderWorklogToggle();
+                startWorkTimer();
             }
             logLineCount++;
             const line = document.createElement('div');
@@ -865,6 +1117,7 @@ export function createAssistantMessage() {
             if (!logCollapsed) _scrollToBottom();
         },
         collapseLog() {
+            stopWorkTimer();
             if (logLineCount === 0) return;
             logCollapsed = true;
             worklogLines.style.display = 'none';
@@ -990,6 +1243,7 @@ export function createAssistantMessage() {
         finalizeForHistory() {
             if (finalized) return;
             finalized = true;
+            stopWorkTimer();
             if (!isCurrentSession()) {
                 if (bodyRenderFrame !== null) cancelAnimationFrame(bodyRenderFrame);
                 bodyRenderFrame = null;
@@ -998,6 +1252,7 @@ export function createAssistantMessage() {
             }
             renderBody();
             renderCompletion();
+            renderActions();
             _schedulePendingAutoApply();
             _currentSessionUpdatedAt = new Date().toISOString();
             const now = new Date().toISOString();

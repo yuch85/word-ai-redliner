@@ -41,6 +41,7 @@ import { extractDocumentStructured } from '../lib/comment-extractor.js';
 import { sendMessages } from '../lib/llm-client.js';
 import { loadLazyModule } from '../lib/lazy-module-loader.js';
 import { getNativeTextDiagnostics } from '../lib/native-text-diagnostics.js';
+import { applyTheme } from './ui/theme.js';
 
 if (typeof Office !== 'undefined') {
     Office.onReady((info) => {
@@ -58,6 +59,7 @@ async function initialize() {
     setSessionScope(localIdentity);
     // Load saved settings (localStorage key unchanged: wordAI.config)
     loadSettings(appState, addLog);
+    applyTheme(appState.config.theme);
     appState.promptManager.loadState();
     appState.log = addLog;
 
@@ -121,6 +123,8 @@ async function initialize() {
 
     // Input bar + conversation orchestration
     const input = initInputBar({
+        draftStorageKey: `claric.draft.${encodeURIComponent(JSON.stringify([localIdentity.workspaceId, localIdentity.documentId]))}`,
+        historyStorageKey: 'claric.inputHistory',
         onSubmit: (text, attachments) => conversation.submit(text, attachments),
         onCancel: () => conversation.cancel(),
         getSkills: () => listSkills(appState.promptManager),
@@ -211,6 +215,22 @@ async function initialize() {
         conversation.newChat();
         resetContextCopy?.();
     }
+
+    // Message actions: Edit puts a past request back into the composer;
+    // Retry re-sends a failed or cancelled request as a new turn.
+    chatView.setMessageActionHandlers({
+        onEdit: (text) => {
+            input.setValue(text);
+            input.focusEnd();
+        },
+        onRetry: (text) => {
+            if (appState.isProcessing || appState.isProcessingDoc) {
+                addLog('Already processing. Stop the current run before retrying.', 'warning');
+                return;
+            }
+            void conversation.submit(text, [], { keepComposer: true });
+        },
+    });
 
     // Proposal cards settle after their turn has already been finalized
     // (Apply/Reject clicks), so late state changes must re-persist the

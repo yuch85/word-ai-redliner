@@ -50,9 +50,14 @@ const ATTACHMENT_ICONS = Object.freeze({
  * @param {function(boolean)} [deps.setAutoApply] - Persists an auto-apply change
  * @param {function(string, string)} [deps.onLog] - Activity-log sink for
  *   attachment validation/parse failures
+ * @param {string} [deps.draftStorageKey] - localStorage key for the unsent
+ *   draft (per document). The draft survives a taskpane reload; omitted, the
+ *   draft is not persisted.
+ * @param {string} [deps.historyStorageKey] - localStorage key for the ↑/↓
+ *   prompt recall list; omitted, the list lives in memory only.
  * @returns {{ setProcessing: function(boolean), setValue: function(string), focus: function(), setSelectionPreview: function(object|string), clearAttachments: function(), addAttachment: function(object): boolean }}
  */
-export function initInputBar({ onSubmit, onCancel, getSkills, onOpenSettings, getModelMenuState, getThinkingMenuState, onPickModel, onPickThinkingLevel, getAutoApply, getTrackChanges, setAutoApply, onLog }) {
+export function initInputBar({ onSubmit, onCancel, getSkills, onOpenSettings, getModelMenuState, getThinkingMenuState, onPickModel, onPickThinkingLevel, getAutoApply, getTrackChanges, setAutoApply, onLog, draftStorageKey, historyStorageKey }) {
     const textarea = document.getElementById('chatInput');
     const sendBtn = document.getElementById('sendBtn');
     const picker = document.getElementById('skillPicker');
@@ -179,11 +184,55 @@ export function initInputBar({ onSubmit, onCancel, getSkills, onOpenSettings, ge
     let pickerIndex = 0;
 
     // Submitted-prompt history for the ↑/↓ recall (terminal-style).
-    // In-memory per taskpane session; duplicates collapse, draft preserved.
-    const inputHistory = [];
+    // Duplicates collapse, the in-progress draft is preserved. Persisted
+    // (bounded) when the bootstrap supplies a storage key.
     const MAX_INPUT_HISTORY = 100;
+    const MAX_STORED_HISTORY = 50;
+    const MAX_STORED_ENTRY_CHARS = 4000;
+    const inputHistory = loadStoredHistory();
     let historyIndex = null;
     let historyDraft = '';
+    let draftSaveTimer = null;
+
+    function loadStoredHistory() {
+        if (!historyStorageKey) return [];
+        try {
+            const parsed = JSON.parse(localStorage.getItem(historyStorageKey) || '[]');
+            return Array.isArray(parsed)
+                ? parsed.filter((entry) => typeof entry === 'string' && entry.trim()).slice(-MAX_INPUT_HISTORY)
+                : [];
+        } catch {
+            return [];
+        }
+    }
+
+    function persistHistory() {
+        if (!historyStorageKey) return;
+        try {
+            const stored = inputHistory
+                .filter((entry) => entry.length <= MAX_STORED_ENTRY_CHARS)
+                .slice(-MAX_STORED_HISTORY);
+            localStorage.setItem(historyStorageKey, JSON.stringify(stored));
+        } catch { /* Storage full or unavailable: recall stays in memory. */ }
+    }
+
+    /** Writes the draft now (empty drafts remove the key). */
+    function saveDraftNow() {
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = null;
+        if (!draftStorageKey) return;
+        try {
+            const value = textarea.value;
+            if (value.trim()) localStorage.setItem(draftStorageKey, value);
+            else localStorage.removeItem(draftStorageKey);
+        } catch { /* Best effort: an unsaved draft only matters on reload. */ }
+    }
+
+    function scheduleDraftSave() {
+        if (!draftStorageKey) return;
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = setTimeout(saveDraftNow, 400);
+    }
 
     /** Filters skills by the text after '/' and re-renders the picker. */
     function refreshPicker(filter) {
@@ -263,6 +312,7 @@ export function initInputBar({ onSubmit, onCancel, getSkills, onOpenSettings, ge
         if (inputHistory[inputHistory.length - 1] !== text) {
             inputHistory.push(text);
             if (inputHistory.length > MAX_INPUT_HISTORY) inputHistory.shift();
+            persistHistory();
         }
         historyIndex = null;
         historyDraft = '';
@@ -538,6 +588,7 @@ export function initInputBar({ onSubmit, onCancel, getSkills, onOpenSettings, ge
 
     textarea.addEventListener('input', () => {
         autosize();
+        scheduleDraftSave();
         historyIndex = null; // manual edit — ↑ restarts from the newest entry
         if (composing) return;
         const value = textarea.value;
@@ -606,6 +657,21 @@ export function initInputBar({ onSubmit, onCancel, getSkills, onOpenSettings, ge
         } else {
             submitCurrent();
         }
+    });
+
+    // Esc stops a running turn. Only from the chat surface itself: overlays,
+    // dialogs and the log drawer hold focus and keep their own Escape, and an
+    // open composer menu closes first.
+    const composerMenus = [picker, skillsMenu, modelMenu, thinkingMenu].filter(Boolean);
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !processing || e.defaultPrevented) return;
+        if (composerMenus.some((menu) => !menu.hasAttribute('hidden'))) return;
+        const active = document.activeElement;
+        const onChatSurface = !active || active === document.body || active === textarea || active === sendBtn
+            || !!active.closest?.('#chatMessages, .input-bar, .chat-scroll-region');
+        if (!onChatSurface) return;
+        e.preventDefault();
+        onCancel();
     });
 
     // Clicking anywhere else closes the picker.
@@ -909,6 +975,17 @@ export function initInputBar({ onSubmit, onCancel, getSkills, onOpenSettings, ge
         },
     });
 
+    // Restore an unsent draft from before a taskpane reload.
+    if (draftStorageKey && !textarea.value) {
+        try {
+            const saved = localStorage.getItem(draftStorageKey);
+            if (saved) {
+                textarea.value = saved;
+                autosize();
+            }
+        } catch { /* Storage unavailable: start empty. */ }
+    }
+
     return {
         addAttachment,
         /** Morphs the send button between Send and Cancel; toggles input disable. */
@@ -917,17 +994,25 @@ export function initInputBar({ onSubmit, onCancel, getSkills, onOpenSettings, ge
             if (processing) clearDropFeedback();
             sendBtn.classList.toggle('cancel-mode', isProcessing);
             sendBtn.textContent = isProcessing ? '■' : '↑';
-            sendBtn.title = isProcessing ? 'Cancel' : 'Send';
+            sendBtn.title = isProcessing ? 'Stop (Esc)' : 'Send (Enter)';
             sendBtn.setAttribute('aria-label', isProcessing ? 'Cancel' : 'Send');
             textarea.disabled = isProcessing;
             if (attachBtn) attachBtn.disabled = isProcessing || parsing;
             renderChips();
         },
-        /** Sets the textarea content (used by skill chips). */
+        /** Sets the textarea content (skill chips, Edit, post-submit clear). */
         setValue(text) {
             textarea.value = text;
             autosize();
             closePicker();
+            historyIndex = null;
+            saveDraftNow();
+        },
+        /** Places the caret at the end of the draft and focuses it. */
+        focusEnd() {
+            textarea.focus();
+            const end = textarea.value.length;
+            try { textarea.setSelectionRange(end, end); } catch { /* Not focusable yet. */ }
         },
         /** Focuses the textarea. */
         focus() {

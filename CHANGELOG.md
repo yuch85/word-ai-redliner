@@ -6,6 +6,26 @@ that drive the GHCR image publish in CI.
 
 ## [Unreleased]
 
+### Added
+
+- **Dark theme** — Settings → General → Appearance offers Match Office
+  (default), Light, or Dark. Match Office follows Word's theme, falling back
+  to the system color scheme when Word reports none.
+- **Message actions** — copy any request or answer; Edit puts a past request
+  back into the composer; failed or cancelled answers offer Retry, which
+  re-sends the request without touching an in-progress draft.
+- **Jump to latest** — streaming output no longer pulls the view down while
+  you read earlier messages; a button returns to the newest output.
+- **Esc stops a running turn** from the chat (the Stop button says so).
+- The work log shows live elapsed time ("Working… 12s").
+
+### Changed
+
+- The unsent composer draft is saved per document and restored after a
+  taskpane reload; ↑/↓ prompt recall also survives reloads.
+- Production CSS is compacted (comments and whitespace only), so the
+  taskpane bundle is smaller than before these features were added.
+
 ## [1.1.0] — 2026-11-21
 
 ### Changed

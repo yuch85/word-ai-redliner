@@ -22,6 +22,30 @@
     --border-color: #d9d9e3;
     --bg-color: #ffffff;
 
+    /* Derived roles (redefined for the dark theme below) */
+    --on-accent: #ffffff;
+    --accent-strong: #08765d;
+    --accent-strong-hover: #075e4b;
+    --accent-ink: #075e4b;
+    --accent-soft-bg: #eaf6f1;
+    --accent-soft-border: #c6e5d9;
+    --accent-wash: rgba(16, 163, 127, 0.06);
+    --accent-ring: rgba(16, 163, 127, 0.15);
+    --danger-ink: #a62121;
+    --danger-soft-bg: #fff3f2;
+    --danger-border: #e2baba;
+    --switch-off: #e9e9ea;
+    --switch-on: #34c759;
+    --switch-knob: #ffffff;
+    --send-bg: #0d0d0d;
+    --send-fg: #ffffff;
+    --send-hover: #2d2d2d;
+    --scrim-soft: rgba(0, 0, 0, 0.18);
+    --scrim: rgba(0, 0, 0, 0.25);
+    --scrim-strong: rgba(0, 0, 0, 0.35);
+    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.14);
+    color-scheme: light;
+
     /* Spacing */
     --spacing-xs: 4px;
     --spacing-sm: 8px;
@@ -46,6 +70,46 @@
     --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -1px rgba(0, 0, 0, 0.05);
     --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+}
+
+/* Dark theme: ui/theme.js always sets data-theme (Office theme, else OS). */
+:root[data-theme="dark"] {
+    --primary-bg: #1f1f1f;
+    --secondary-bg: #2a2a2b;
+    --tertiary-bg: #343436;
+    --primary-text: #ececec;
+    --secondary-text: #a3a3ad;
+    --accent-color: #10a37f;
+    --accent-hover: #14b88f;
+    --error-color: #f87171;
+    --warning-color: #fbbf24;
+    --success-color: #34d399;
+    --border-color: #3d3d42;
+    --bg-color: #1f1f1f;
+    --accent-strong: #10a37f;
+    --accent-strong-hover: #14b88f;
+    --accent-ink: #6ee7c5;
+    --accent-soft-bg: #14342b;
+    --accent-soft-border: #1f5a49;
+    --accent-wash: rgba(16, 163, 127, 0.12);
+    --accent-ring: rgba(16, 163, 127, 0.3);
+    --danger-ink: #fca5a5;
+    --danger-soft-bg: #3a1e1e;
+    --danger-border: #7f3b3b;
+    --switch-off: #4a4a4f;
+    --switch-on: #30b350;
+    --switch-knob: #f4f4f5;
+    --send-bg: #ececec;
+    --send-fg: #151515;
+    --send-hover: #cfcfcf;
+    --scrim-soft: rgba(0, 0, 0, 0.35);
+    --scrim: rgba(0, 0, 0, 0.45);
+    --scrim-strong: rgba(0, 0, 0, 0.55);
+    --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
+    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.5);
+    color-scheme: dark;
 }
 
 html,
@@ -79,7 +143,7 @@ body {
     z-index: 110;
     border: 2px dashed var(--accent-color);
     border-radius: var(--border-radius-md);
-    background: rgba(16, 163, 127, 0.06);
+    background: var(--accent-wash);
     color: var(--accent-hover);
     padding: var(--spacing-md);
     font-weight: 600;
@@ -286,14 +350,28 @@ body {
    Chat messages
    ========================================================================== */
 
-.chat-messages {
-    flex: 1 1 auto;
-    overflow-y: auto;
-    padding: var(--spacing-md);
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-md);
-}
+/* Message list scroll region, jump-to-latest, and per-message actions. */
+.chat-scroll-region { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.chat-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--spacing-md); display: flex; flex-direction: column; gap: var(--spacing-md); }
+.jump-to-latest { position: absolute; left: 50%; bottom: var(--spacing-sm); transform: translateX(-50%); z-index: 15; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border-color); background: var(--primary-bg); color: var(--primary-text); box-shadow: var(--shadow-md); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.jump-to-latest[hidden] { display: none; }
+.jump-to-latest:hover { background: var(--secondary-bg); }
+.jump-to-latest:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+.msg-actions { display: flex; gap: 2px; white-space: normal; }
+.chat-message-user.has-msg-actions { position: relative; margin-bottom: 18px; }
+.chat-message-user .msg-actions { position: absolute; top: calc(100% + 2px); right: 0; opacity: 0; transition: opacity 120ms ease; }
+.chat-message-user:hover .msg-actions, .chat-message-user:focus-within .msg-actions { opacity: 1; }
+.chat-message-assistant .msg-actions { margin-top: var(--spacing-xs); margin-left: -4px; }
+.msg-action-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--secondary-text); cursor: pointer; }
+.msg-action-btn:hover { color: var(--primary-text); background: var(--tertiary-bg); }
+.msg-action-btn:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
+.msg-action-btn.is-confirmed { color: var(--success-color); }
+.msg-action-btn.is-failed { color: var(--error-color); }
+.msg-action-btn.msg-action-retry { width: auto; gap: 4px; padding: 0 6px; color: var(--accent-ink); }
+.msg-action-btn.msg-action-retry::after { content: 'Retry'; font-size: var(--font-size-sm); }
+@media (hover: none) { .chat-message-user .msg-actions { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .chat-message-user .msg-actions { transition: none; } }
+
 
 .chat-message {
     max-width: 92%;
@@ -306,7 +384,7 @@ body {
 .chat-message-user {
     align-self: flex-end;
     background: var(--accent-color);
-    color: #ffffff;
+    color: var(--on-accent);
     border-bottom-right-radius: var(--border-radius-sm);
 }
 
@@ -500,7 +578,7 @@ body {
     object-fit: contain;
     border-radius: 3px;
     border: 1px solid var(--border-color);
-    background: var(--bg-color, #fff);
+    background: var(--bg-color);
     display: block;
 }
 
@@ -1316,7 +1394,7 @@ body {
     border: none;
     border-radius: 50%;
     background: var(--accent-color);
-    color: #ffffff;
+    color: var(--on-accent);
     font-size: var(--font-size-lg);
     cursor: pointer;
 }
@@ -1439,7 +1517,7 @@ body {
 .settings-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.25);
+    background: var(--scrim);
     z-index: 60;
     display: flex;
     justify-content: flex-start;
@@ -1567,19 +1645,19 @@ body {
 }
 
 .settings-save-status.error {
-    color: #a62121;
+    color: var(--danger-ink);
 }
 
 #settingsSaveBtn {
     flex: 0 0 auto;
-    background: #08765d;
-    border-color: #08765d;
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
     font-weight: 600;
     min-height: 34px;
 }
 
 #settingsSaveBtn:hover {
-    background: #075e4b;
+    background: var(--accent-strong-hover);
 }
 
 .settings-tabs {
@@ -1610,9 +1688,9 @@ body {
 }
 
 .settings-tab.active {
-    color: #075e4b;
-    background: #eaf6f1;
-    border-color: #c6e5d9;
+    color: var(--accent-ink);
+    background: var(--accent-soft-bg);
+    border-color: var(--accent-soft-border);
     font-weight: 600;
 }
 
@@ -1717,7 +1795,7 @@ textarea.form-control {
 .btn-primary {
     background: var(--accent-color);
     border-color: var(--accent-color);
-    color: #ffffff;
+    color: var(--on-accent);
 }
 
 .btn-primary:hover {
@@ -1765,7 +1843,7 @@ textarea.form-control {
 .history-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.25);
+    background: var(--scrim);
     z-index: 30;
     display: flex;
     justify-content: flex-end;
@@ -1985,7 +2063,7 @@ textarea.form-control {
     display: none;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--scrim-strong);
     z-index: 40;
     align-items: center;
     justify-content: center;
@@ -2003,7 +2081,7 @@ textarea.form-control {
     position: fixed;
     inset: 0;
     z-index: 100;
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--scrim-strong);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2131,7 +2209,7 @@ textarea.form-control {
 
 .composer:focus-within {
     border-color: var(--accent-color);
-    box-shadow: 0 0 0 2px rgba(16, 163, 127, 0.15);
+    box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .chat-document-type {
@@ -2156,7 +2234,7 @@ textarea.form-control {
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius-lg);
     background: var(--primary-bg);
-    box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
+    box-shadow: var(--shadow-popover);
 }
 .chat-document-type-panel .form-control { margin-block: var(--spacing-xs); }
 .chat-document-type-panel .btn { margin-top: var(--spacing-sm); }
@@ -2238,7 +2316,7 @@ textarea.form-control {
 .mac-switch-slider {
     position: absolute;
     inset: 0;
-    background: #e9e9ea;
+    background: var(--switch-off);
     border-radius: 999px;
     transition: background 160ms ease;
 }
@@ -2251,13 +2329,13 @@ textarea.form-control {
     left: 1px;
     top: 1px;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--switch-knob);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 1px 1px rgba(0, 0, 0, 0.12);
     transition: transform 160ms ease;
 }
 
 .mac-switch input:checked + .mac-switch-slider {
-    background: #34c759;
+    background: var(--switch-on);
 }
 
 .mac-switch input:checked + .mac-switch-slider::before {
@@ -2283,8 +2361,8 @@ textarea.form-control {
     height: 30px;
     border-radius: 50%;
     border: none;
-    background: #0d0d0d;
-    color: #ffffff;
+    background: var(--send-bg);
+    color: var(--send-fg);
     font-size: 15px;
     cursor: pointer;
     display: inline-flex;
@@ -2294,7 +2372,7 @@ textarea.form-control {
 }
 
 .send-btn:hover {
-    background: #2d2d2d;
+    background: var(--send-hover);
 }
 
 .send-btn:active {
@@ -2318,7 +2396,7 @@ textarea.form-control {
     background: var(--primary-bg);
     border: 1px solid var(--border-color);
     border-radius: 12px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+    box-shadow: var(--shadow-popover);
     padding: var(--spacing-xs);
     scrollbar-width: thin;
     scrollbar-color: var(--border-color) transparent;
@@ -2355,7 +2433,7 @@ textarea.form-control {
     background: var(--primary-bg);
     border: 1px solid var(--border-color);
     border-radius: 12px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+    box-shadow: var(--shadow-popover);
     padding: var(--spacing-xs);
     scrollbar-width: thin;
     scrollbar-color: var(--border-color) transparent;
@@ -2435,12 +2513,12 @@ textarea.form-control {
 .workspace-trigger { position: relative; }
 .workspace-count {
     position: absolute; top: -2px; right: -5px; min-width: 15px; height: 15px;
-    padding: 0 3px; border-radius: 8px; background: var(--accent-color); color: white;
+    padding: 0 3px; border-radius: 8px; background: var(--accent-color); color: var(--on-accent);
     font-size: 9px; line-height: 15px; font-weight: 600;
 }
 .workspace-count[hidden], .workspace-overlay[hidden] { display: none; }
 .workspace-overlay {
-    position: fixed; inset: 0; z-index: 130; background: rgba(0,0,0,.18);
+    position: fixed; inset: 0; z-index: 130; background: var(--scrim-soft);
     display: flex; justify-content: flex-end;
 }
 .workspace-panel {
@@ -2461,7 +2539,7 @@ textarea.form-control {
 .workspace-document-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
 .workspace-document-name { font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 .workspace-badge { font-size: 10px; background: var(--secondary-bg); color: var(--secondary-text); padding: 3px 6px; border-radius: 5px; white-space: nowrap; }
-.workspace-badge.is-connected { color: #08795d; background: #e8f5ef; }
+.workspace-badge.is-connected { color: var(--accent-ink); background: var(--accent-soft-bg); }
 .workspace-permission { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 10px; cursor: pointer; }
 .workspace-permission input { accent-color: var(--accent-color); width: 15px; height: 15px; flex-shrink: 0; }
 .workspace-permission:has(input:disabled) { color: var(--secondary-text); cursor: default; }
