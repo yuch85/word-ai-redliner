@@ -3227,6 +3227,25 @@ describe('createConversation.submit with file attachments', () => {
   });
 });
 
+describe('createConversation.submit keepComposer', () => {
+  test('a normal submit clears the composer; a retry leaves the draft alone', async () => {
+    const view = makeView();
+    const input = makeInput();
+    const conv = createConversation({
+      appState: makeAppState(), view, input, log: jest.fn(),
+      actions: makeActions(), getSelectionText: async () => '',
+    });
+
+    await conv.submit('what is the deadline?');
+    expect(input.setValue).toHaveBeenCalledWith('');
+
+    input.setValue.mockClear();
+    await conv.submit('what is the deadline?', [], { keepComposer: true });
+    expect(view.addUserMessage).toHaveBeenCalledTimes(2);
+    expect(input.setValue).not.toHaveBeenCalled();
+  });
+});
+
 describe('createConversation.newChat', () => {
   test('persists the outgoing session before clearing', async () => {
     const appState = makeAppState();

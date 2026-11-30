@@ -54,6 +54,7 @@
         <div id="connectionError" class="connection-error" role="status" hidden></div>
         <div id="wordViewStatus" class="help-text word-view-status" role="status" hidden></div>
         <!-- Chat message area -->
+        <div class="chat-scroll-region">
         <main id="chatMessages" class="chat-messages" aria-live="polite">
             <div id="welcome" class="welcome">
                 <div class="welcome-brand">
@@ -65,6 +66,10 @@
                 <p class="welcome-hint">Or select text in the document and type an edit instruction, or just ask a question about the document.</p>
             </div>
         </main>
+        <button id="jumpToLatestBtn" type="button" class="jump-to-latest" aria-label="Jump to latest message" title="Jump to latest message" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+        </button>
+        </div>
 
         <!-- Comment pending status bar -->
         <div id="commentStatusBar" class="comment-status-bar" role="status" style="display: none;">
@@ -130,7 +135,7 @@
                     </div>
                     <button id="thinkingPill" class="model-pill thinking-pill" title="Thinking level" aria-haspopup="listbox" aria-expanded="false" aria-controls="thinkingMenu"><span id="thinkingPillLabel">Default</span></button>
                     <button id="modelPill" class="model-pill" title="Switch model" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu"></button>
-                    <button id="sendBtn" class="send-btn" title="Send" aria-label="Send">&uarr;</button>
+                    <button id="sendBtn" class="send-btn" title="Send (Enter)" aria-label="Send">&uarr;</button>
                 </div>
             </div>
             <div id="skillsMenu" class="skills-menu" role="menu" aria-label="Slash commands" hidden></div>
@@ -337,6 +342,18 @@
                                     <label for="contextBudgetInput">Chat history budget (tokens)</label>
                                     <input type="number" id="contextBudgetInput" class="form-control" min="1000" max="2000000" step="1000" aria-label="Chat history token budget">
                                     <small class="help-text">How much of the recent conversation is sent with each request, in estimated tokens (CJK-aware). Default 128000 tokens. Raise it for 200K–1M-context models, lower it for small local models.</small>
+                                </div>
+                            </section>
+                            <section class="settings-card">
+                                <h3 class="settings-section-label">Appearance</h3>
+                                <div class="form-group">
+                                    <label for="themeSelect">Theme</label>
+                                    <select id="themeSelect" class="form-control" aria-describedby="themeHelp">
+                                        <option value="auto">Match Office</option>
+                                        <option value="light">Light</option>
+                                        <option value="dark">Dark</option>
+                                    </select>
+                                    <small id="themeHelp" class="help-text">Match Office follows Word's theme, or your system setting when Word does not report one.</small>
                                 </div>
                             </section>
                         </div>

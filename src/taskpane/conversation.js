@@ -2807,7 +2807,14 @@ export function createConversation(deps) {
      *   temporary images ride QA turns as image_url parts. Library references
      *   stay metadata-only in turnDeps.fileReferences for on-demand QA reads.
      */
-    async function submit(text, attachments) {
+    /**
+     * @param {string} text
+     * @param {Array<object>} [attachments]
+     * @param {{keepComposer?: boolean}} [options] - keepComposer leaves the
+     *   composer draft alone (Retry re-sends a past request while the user
+     *   may be typing a new one).
+     */
+    async function submit(text, attachments, options = {}) {
         const list = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
         const trimmed = (text || '').trim();
         if (!trimmed && list.length === 0) return;
@@ -2823,6 +2830,7 @@ export function createConversation(deps) {
         const contextScope = getContextScope();
         const owner = {
             controller: new AbortController(), epoch: sessionEpoch, sessionId: session?.id, contextScope,
+            keepComposer: options?.keepComposer === true,
             conversationHistory: buildConversationHistory(session?.messages, { log: getSessionLogging(contextScope).log, config: appState.config }),
         };
         owner.isCurrentSession = () => owner.epoch === sessionEpoch
@@ -2911,7 +2919,7 @@ export function createConversation(deps) {
         view.addUserMessage(effective, attachmentMeta(list));
         owner.sessionId = view.getCurrentSession?.()?.id;
         if (owner.sessionId) scopesBySessionId.set(owner.sessionId, owner.contextScope);
-        input.setValue('');
+        if (!owner.keepComposer) input.setValue('');
 
         const rawMessage = view.createAssistantMessage();
         const msg = new Proxy(rawMessage, {

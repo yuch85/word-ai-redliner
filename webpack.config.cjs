@@ -380,7 +380,11 @@ module.exports = (env, argv) => {
       rules: [
         {
           test: /\.css$/,
-          use: ['style-loader', 'css-loader']
+          // style-loader inlines CSS into the bundle, out of reach of an
+          // asset minimizer; production compacts it (comments/whitespace
+          // only) so stylesheet comments do not count against the gate.
+          use: ['style-loader', 'css-loader',
+            ...(isDev ? [] : [path.resolve(__dirname, 'scripts/css-compact-loader.cjs')])]
         },
         {
           // The vendored diff-match-patch copy is verbatim CommonJS

@@ -64,7 +64,7 @@
 }
 
 .settings-page input[type="checkbox"] {
-    accent-color: #08765d;
+    accent-color: var(--accent-strong);
     flex-shrink: 0;
 }
 
@@ -79,8 +79,8 @@
 }
 
 .settings-danger-btn {
-    color: #a62121;
-    border-color: #e2baba;
+    color: var(--danger-ink);
+    border-color: var(--danger-border);
 }
 
 .settings-connection {
@@ -105,13 +105,13 @@
 }
 
 .settings-connection[data-state="connected"] {
-    color: #075e4b;
-    background: #eaf6f1;
+    color: var(--accent-ink);
+    background: var(--accent-soft-bg);
 }
 
 .settings-connection[data-state="error"] {
-    color: #a62121;
-    background: #fff3f2;
+    color: var(--danger-ink);
+    background: var(--danger-soft-bg);
 }
 
 .settings-details {

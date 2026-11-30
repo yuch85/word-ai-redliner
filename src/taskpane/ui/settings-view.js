@@ -38,6 +38,7 @@ import { parseSkillPackage } from '../../lib/skill-package.js';
 import { connectMcpServer } from '../../lib/mcp-client.js';
 import { importServerPrompts } from '../../lib/mcp-tools.js';
 import { TOOL_LOOP_LIMITS } from '../../lib/tool-registry.js';
+import { applyTheme, normalizeThemePreference } from './theme.js';
 import { normalizeContextBudget } from '../../lib/conversation-history.js';
 import { loadImportedSkills, addImportedSkill, removeImportedSkill } from '../../lib/skill-store.js';
 import { appState, getActiveBackendConfig, getActiveImageConfig, persistSettings } from '../app-state.js';
@@ -342,6 +343,7 @@ export function initSettings({ onConfigChanged, documentWriting, bindOpenButton 
     initMcpServers();
     initMcpStepBudget();
     initContextBudget();
+    initAppearance();
     initPanelGeometry();
     renderAllDropdowns();
 
@@ -1598,6 +1600,22 @@ function initContextBudget() {
     input.addEventListener('change', () => {
         appState.config.contextBudgetTokens = normalizeContextBudget(input.valueAsNumber);
         input.value = String(appState.config.contextBudgetTokens);
+        saveSettings();
+    });
+}
+
+/**
+ * Settings → Appearance theme select. Applies immediately; the bootstrap
+ * applies the saved preference at startup (before Settings ever opens).
+ */
+function initAppearance() {
+    const select = document.getElementById('themeSelect');
+    if (!select) return;
+    select.value = normalizeThemePreference(appState.config.theme);
+    select.addEventListener('change', () => {
+        appState.config.theme = normalizeThemePreference(select.value);
+        select.value = appState.config.theme;
+        applyTheme(appState.config.theme);
         saveSettings();
     });
 }
