@@ -4,8 +4,8 @@
  * Provides a shared abstraction over the configured LLM backend. Most
  * providers speak the OpenAI-compatible /v1/chat/completions format; the
  * Claude (Anthropic) preset uses the native /v1/messages API, dispatched
- * internally per request. All functions are pure -- they accept config
- * objects and return promises with no global state.
+ * internally per request. Chat requests use the client clock and regional
+ * settings to give the model a reference for time-sensitive tasks.
  *
  * @module llm-client
  */
@@ -479,10 +479,38 @@ function _modelStreamError(error, prefix) {
   });
 }
 
+/** Adds a client clock snapshot to the outbound system instructions only. */
+function withRuntimeContext(messages) {
+  const now = new Date();
+  const { timeZone, locale } = new Intl.DateTimeFormat().resolvedOptions();
+  const weekday = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'long' }).format(now);
+  const offsetMinutes = -now.getTimezoneOffset();
+  const absoluteOffset = Math.abs(offsetMinutes);
+  const offsetHours = String(Math.floor(absoluteOffset / 60)).padStart(2, '0');
+  const offsetRemainder = String(absoluteOffset % 60).padStart(2, '0');
+  const offset = `${offsetMinutes < 0 ? '-' : '+'}${offsetHours}:${offsetRemainder}`;
+  // Shift the UTC clock fields to local time before attaching the actual offset.
+  const localTime = new Date(now.getTime() + offsetMinutes * 60_000).toISOString().slice(0, 19);
+  const context = `Claric runtime context at request start\n` +
+    `Current local date and time: ${localTime}${offset} (${weekday})\n` +
+    `Time zone: ${timeZone}\n` +
+    `Regional formatting locale: ${locale}\n` +
+    'Use this clock for relative dates unless the task supplies another reference. ' +
+    'Use the locale when the task and document leave regional formatting open. ' +
+    'Include runtime details only when relevant to the task.';
+
+  const [first, ...rest] = messages;
+  if (first?.role !== 'system') return [{ role: 'system', content: context }, ...messages];
+
+  const content = Array.isArray(first.content)
+    ? [...first.content, { type: 'text', text: context }]
+    : [first.content, context].filter(Boolean).join('\n\n');
+  return [{ ...first, content }, ...rest];
+}
+
 /**
- * Sends a single-string prompt to the LLM backend as a one-message
- * user-role chat completion. Kept for callers that need the legacy
- * shim shape; new code should prefer {@link sendMessages}.
+ * Sends a single-string prompt to the LLM backend as a user message.
+ * Use {@link sendMessages} to supply message roles directly.
  *
  * Abort/timeout wiring mirrors sendMessages (WebView2-safe, no
  * AbortSignal.any): the optional external signal aborts the local
@@ -503,9 +531,8 @@ export async function sendPrompt(config, promptText, log, signal, timeoutMs = 12
 }
 
 /**
- * Sends a messages array to the LLM backend, preserving system/user roles.
- * Unlike sendPrompt (single string), this sends the messages array directly
- * to the chat completions API without wrapping in a single user message.
+ * Sends a messages array to the LLM backend, preserving message roles and
+ * adding runtime context to the outbound system instructions.
  *
  * Uses a manual AbortController approach instead of AbortSignal.any() for
  * compatibility with Office's WebView2 runtime.
@@ -524,7 +551,8 @@ export async function sendPrompt(config, promptText, log, signal, timeoutMs = 12
  * @throws {Error} TimeoutError (error.name === 'TimeoutError') when timeout expires
  */
 export async function sendMessages(config, messages, log, signal, timeoutMs = 120000) {
-  return withModelRetry(() => _sendMessagesAttempt(config, messages, log, signal, timeoutMs), {
+  const requestMessages = withRuntimeContext(messages);
+  return withModelRetry(() => _sendMessagesAttempt(config, requestMessages, log, signal, timeoutMs), {
     maxRetries: config.maxRetries, signal, log,
   });
 }
@@ -627,6 +655,7 @@ async function _sendMessagesAttempt(config, messages, log, signal, timeoutMs) {
  * @throws {Error} TimeoutError (error.name === 'TimeoutError') when timeout expires
  */
 export async function sendMessagesStream(config, messages, handlers, log, signal, timeoutMs = 120000) {
+  const requestMessages = withRuntimeContext(messages);
   let emitted = false;
   const onContent = typeof handlers === 'function' ? handlers : handlers?.onContent;
   const onReasoning = typeof handlers === 'function' ? undefined : handlers?.onReasoning;
@@ -634,7 +663,7 @@ export async function sendMessagesStream(config, messages, handlers, log, signal
     onContent: (token) => { emitted = true; if (onContent) onContent(token); },
     onReasoning: (token) => { emitted = true; if (onReasoning) onReasoning(token); },
   };
-  return withModelRetry(() => _sendMessagesStreamAttempt(config, messages, guardedHandlers, log, signal, timeoutMs), {
+  return withModelRetry(() => _sendMessagesStreamAttempt(config, requestMessages, guardedHandlers, log, signal, timeoutMs), {
     maxRetries: config.maxRetries, signal, log, canRetry: () => !emitted,
   });
 }

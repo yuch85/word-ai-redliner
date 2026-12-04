@@ -92,11 +92,15 @@ function world() {
     return { deps, selection };
 }
 
-function expectHistory(messages, hasSystem = false) {
-    expect(messages.map((m) => m.role)).toEqual(hasSystem
-        ? ['system', 'user', 'assistant', 'user'] : ['user', 'assistant', 'user']);
-    if (hasSystem) expect(messages[0].content).toContain(system.content);
-    expect(messages.slice(hasSystem ? 1 : 0, hasSystem ? 3 : 2)).toEqual(history);
+function expectHistory(body, hasContextInstruction = false) {
+    const [systemMessage, ...messages] = body.system
+        ? [{ role: 'system', content: body.system }, ...body.messages]
+        : body.messages;
+    expect(systemMessage.role).toBe('system');
+    expect(systemMessage.content).toContain('Claric runtime context');
+    if (hasContextInstruction) expect(systemMessage.content).toContain(system.content);
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(messages.slice(0, 2)).toEqual(history);
 }
 
 beforeEach(() => {
@@ -160,7 +164,7 @@ test.each([false, true])('Q&A preserves roles and uploaded image fallback, uploa
     expect(answer).toBe('Answer');
     expect(onToken).toHaveBeenCalledWith('Answer');
     expect(fetch).toHaveBeenCalledTimes(uploaded ? 2 : 1);
-    for (const body of bodies()) expectHistory(body.messages, true);
+    for (const body of bodies()) expectHistory(body, true);
     const last = bodies().at(-1).messages.at(-1).content;
     expect(last).toContain('Make that shorter');
     expect(last).toContain('Current document');
@@ -175,7 +179,7 @@ test.each([false, true])('selection and summary use role-preserving transport, s
     expect(proposal.amendedText).toBe('Answer');
     await actions.runSummarySkill(deps, { promptTemplate: 'Summarize', ...args });
     for (const body of bodies()) {
-        expectHistory(body.messages, true);
+        expectHistory(body, true);
         expect(body.stream).toBe(stream);
     }
 });
@@ -222,7 +226,7 @@ test.each([false, true])('append, table creation, plan, format and illustration 
             expect(body.messages.map(({ role }) => role)).toEqual(['system', 'user']);
             expect(JSON.parse(body.messages[1].content)).toEqual({ originalRequest: options.instruction, requestContext: history });
         } else {
-            expectHistory(body.messages);
+            expectHistory(body);
         }
         expect(body.messages.at(-1).content).toContain(options.instruction);
         expect(body.stream).toBe(stream);
@@ -240,7 +244,7 @@ test('multi-cell table patch requests preserve system and previous assistant rol
     fetch.mockResolvedValueOnce(response('{"edits":[{"row":1,"col":1,"text":"Revised"}]}'));
     const proposal = await actions.prepareSelectionAmendment(deps, { promptTemplate: 'Revise using that approach' });
     expect(proposal.tablePatch).toBeDefined();
-    expectHistory(bodies()[0].messages, true);
+    expectHistory(bodies()[0], true);
     expect(bodies()[0].messages.at(-1).content).toContain('Revise using that approach');
 });
 
@@ -271,7 +275,8 @@ test.each([false, true])('image resolver retains long-answer referents and SVG f
     expect(bodies()[1].prompt).toContain('Current document');
     expect(bodies()[1].prompt).not.toContain('Further discussion');
     if (fallback) {
-        expect(bodies()[2].messages.slice(0, -1)).toEqual(deps.conversationHistory);
+        expect(bodies()[2].messages[0].content).toContain('Claric runtime context');
+        expect(bodies()[2].messages.slice(1, -1)).toEqual(deps.conversationHistory);
         expect(bodies()[2].messages.at(-1).content).toContain(instruction);
     }
 });
@@ -327,7 +332,7 @@ test.each([false, true])('every document chunk and retry retains one original hi
     const retried = await retry.retryFailed();
     expect(retried.failedCount).toBe(0);
     expect(fetch).toHaveBeenCalledTimes(4);
-    for (const body of bodies()) expectHistory(body.messages, true);
+    for (const body of bodies()) expectHistory(body, true);
 });
 
 test('comment capture and retry retain history after prompt validation', async () => {
@@ -347,7 +352,7 @@ test('comment capture and retry retain history after prompt validation', async (
     await settle();
     expect(queue.insertCommentOnBookmark).toHaveBeenCalledWith(expect.any(String), 'Review comment');
     expect(fetch).toHaveBeenCalledTimes(2);
-    for (const body of bodies()) expectHistory(body.messages, true);
+    for (const body of bodies()) expectHistory(body, true);
     expect(queue.captureSelectionAsBookmark).toHaveBeenCalledTimes(1);
 });
 
@@ -369,7 +374,7 @@ test('empty-history requests do not inherit a previous request history', async (
     const fresh = world().deps;
     delete fresh.conversationHistory;
     await actions.answerQuestion(fresh, { question: 'New session', selectionText: 'Clause' });
-    expect(bodies()[1].messages).toHaveLength(1);
+    expect(bodies()[1].messages.map((m) => m.role)).toEqual(['system', 'user']);
     expect(JSON.stringify(bodies()[1])).not.toContain(history[1].content);
 });
 
@@ -384,8 +389,8 @@ test('Anthropic Q&A keeps trusted system separate from prior assistant turns', a
     await expect(actions.answerQuestion(deps, { question: 'Continue that', selectionText: 'Clause' }))
         .resolves.toBe('Continued answer');
     const body = bodies()[0];
-    expect(body.system).toBe(system.content);
-    expectHistory(body.messages);
+    expect(body.system).toContain(system.content);
+    expectHistory(body, true);
     expect(body.messages.at(-1).content).toContain('Continue that');
 });
 
