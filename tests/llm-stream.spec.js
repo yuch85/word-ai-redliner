@@ -405,6 +405,9 @@ describe('Anthropic streaming transport (claude provider)', () => {
 
     expect(result.content).toBe('正文');
     expect(reasoning.join('')).toBe('想一下');
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(body.system).toContain('Claric runtime context');
+    expect(body.messages).toEqual([{ role: 'user', content: 'Hi' }]);
   });
 });
 
@@ -428,7 +431,10 @@ describe('sendMessagesStream', () => {
 
     expect(result).toEqual({ content: 'out', reasoning: 'r' });
     const body = JSON.parse(global.fetch.mock.calls[0][1].body);
-    expect(body.messages).toEqual(messages);
+    expect(body.messages).toEqual([
+      { role: 'system', content: expect.stringContaining('sys\n\nClaric runtime context') },
+      messages[1],
+    ]);
     expect(body.stream).toBe(true);
   });
 });

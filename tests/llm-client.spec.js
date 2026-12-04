@@ -3,6 +3,10 @@
  * Tests stripThinkTags, sendPrompt, sendMessages, and testConnection exports.
  */
 const { stripThinkTags, stripChunkDelimiters, sendPrompt, sendMessages, testConnection } = require('../src/lib/llm-client.js');
+const helloMessages = [
+  { role: 'system', content: expect.stringContaining('Claric runtime context at request start') },
+  { role: 'user', content: 'Hello' },
+];
 
 // ============================================================================
 // stripThinkTags
@@ -201,7 +205,7 @@ describe('sendPrompt', () => {
     const body = JSON.parse(fetchCall[1].body);
     expect(body).toEqual({
       model: 'test-model',
-      messages: [{ role: 'user', content: 'Hello' }],
+      messages: helloMessages,
       stream: false,
       temperature: 1,
     });
@@ -623,7 +627,10 @@ describe('sendMessages', () => {
 
     const fetchCall = global.fetch.mock.calls[0];
     const body = JSON.parse(fetchCall[1].body);
-    expect(body.messages).toEqual(messages);
+    expect(body.messages).toEqual([
+      { role: 'system', content: expect.stringContaining(`${messages[0].content}\n\nClaric runtime context`) },
+      messages[1],
+    ]);
     expect(body.model).toBe('test-model');
     expect(body.stream).toBe(false);
     expect(body.temperature).toBe(1);
@@ -663,9 +670,45 @@ describe('sendMessages', () => {
     const fetchCall = global.fetch.mock.calls[0];
     const body = JSON.parse(fetchCall[1].body);
     expect(body.messages[0].role).toBe('system');
-    expect(body.messages[0].content).toBe('System instructions here.');
+    expect(body.messages[0].content).toContain('System instructions here.\n\nClaric runtime context');
+    expect(messages[0].content).toBe('System instructions here.');
     expect(body.messages[1].role).toBe('user');
     expect(body.messages[1].content).toBe('User content here.');
+  });
+
+  test('takes a fresh, offset-aware clock snapshot without modifying structured messages', async () => {
+    global.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'ok' } }] }),
+    });
+    const instruction = Object.freeze({ type: 'text', text: 'Keep the original wording.' });
+    const messages = [
+      Object.freeze({ role: 'system', content: Object.freeze([instruction]) }),
+      { role: 'user', content: 'What is the date today?' },
+    ];
+    const config = { url: '/vllm', apiKey: '', model: 'test' };
+    const { timeZone, locale } = new Intl.DateTimeFormat().resolvedOptions();
+
+    for (const time of ['2026-12-03T15:59:59Z', '2026-12-03T16:00:00Z']) {
+      const now = new Date(time);
+      jest.setSystemTime(now);
+      await sendMessages(config, messages);
+
+      const body = JSON.parse(global.fetch.mock.calls.at(-1)[1].body);
+      const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(now);
+      const [original, runtime] = body.messages[0].content;
+      expect(original).toEqual(instruction);
+      expect(runtime.type).toBe('text');
+      expect(body.messages[0].content).toHaveLength(2);
+      expect(body.messages.slice(1)).toEqual(messages.slice(1));
+      const dateTime = runtime.text.match(/Current local date and time: (\S+) /)[1];
+      expect(dateTime).toMatch(/T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+      expect(Date.parse(dateTime)).toBe(now.getTime());
+      expect(dateTime.slice(11, 19)).toBe(now.toTimeString().slice(0, 8));
+      expect(runtime.text).toContain(`${dateTime} (${weekday})`);
+      expect(runtime.text).toContain(`Time zone: ${timeZone}`);
+      expect(runtime.text).toContain(`Regional formatting locale: ${locale}`);
+    }
   });
 
   test('strips think tags from response (reuses stripThinkTags)', async () => {
@@ -802,10 +845,9 @@ describe('sendPrompt backward compatibility', () => {
     const result = await sendPrompt({ url: '/vllm', apiKey: '', model: 'test' }, 'Hello');
     expect(result).toBe('response from sendPrompt');
 
-    // Verify it still wraps in a single user message
     const fetchCall = global.fetch.mock.calls[0];
     const body = JSON.parse(fetchCall[1].body);
-    expect(body.messages).toEqual([{ role: 'user', content: 'Hello' }]);
+    expect(body.messages).toEqual(helloMessages);
   });
 });
 
@@ -853,7 +895,7 @@ describe('model-specific generation parameters', () => {
       model: 'claude-opus-5-5', thinkingLevel, temperature: 1,
     });
     expect(body).toEqual({
-      model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'Hello' }], stream: false,
+      model: 'claude-opus-5-5', messages: helloMessages, stream: false,
       max_tokens: maxTokens, ...(effort ? { reasoning_effort: effort } : {}),
     });
   });
@@ -864,7 +906,7 @@ describe('model-specific generation parameters', () => {
       model: 'deepseek-v4-pro', thinkingLevel: 'default', temperature: 1,
     });
     expect(body).toEqual({
-      model: 'deepseek-v4-pro', messages: [{ role: 'user', content: 'Hello' }], stream: false,
+      model: 'deepseek-v4-pro', messages: helloMessages, stream: false,
     });
   });
 
@@ -1147,7 +1189,7 @@ describe('Anthropic transport (claude provider)', () => {
     ]);
     expect(result).toBe('Hello there');
     const body = JSON.parse(global.fetch.mock.calls[0][1].body);
-    expect(body.system).toBe('You edit documents.');
+    expect(body.system).toContain('You edit documents.\n\nClaric runtime context');
     expect(body.messages).toEqual([{ role: 'user', content: 'Hi' }]);
     expect(body.max_tokens).toBe(16384);
     expect(body.stream).toBe(false);

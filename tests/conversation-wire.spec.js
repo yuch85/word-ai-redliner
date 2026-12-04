@@ -23,6 +23,16 @@ function textOf(message) {
     : message.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
 }
 
+function conversationMessages(body, provider) {
+  if (provider === 'claude') {
+    expect(body.system).toContain('Claric runtime context');
+    return body.messages;
+  }
+  expect(body.messages[0].role).toBe('system');
+  expect(textOf(body.messages[0])).toContain('Claric runtime context');
+  return body.messages.slice(1);
+}
+
 describe('conversation submit to HTTP request continuity', () => {
   let server;
   let url;
@@ -125,9 +135,9 @@ describe('conversation submit to HTTP request continuity', () => {
 
     expect(log.mock.calls.filter(([, level]) => level === 'error')).toEqual([]);
     expect(requests).toHaveLength(3);
-    expect(requests[0].messages).toHaveLength(1);
-    expect(requests[1].messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
-    const third = requests[2].messages;
+    expect(conversationMessages(requests[0], provider)).toHaveLength(1);
+    expect(conversationMessages(requests[1], provider).map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    const third = conversationMessages(requests[2], provider);
     expect(third.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user']);
     expect(textOf(third[0])).toBe(questions[0]);
     expect(textOf(third[1])).toContain('Answer 1: proposal reference ALPHA-27.');
@@ -143,16 +153,17 @@ describe('conversation submit to HTTP request continuity', () => {
     expect(loadSession(storedId).messages).toHaveLength(6);
     conversation.newChat();
     await conversation.submit('What is the topic of this new conversation?');
-    expect(requests[3].messages).toHaveLength(1);
+    expect(conversationMessages(requests[3], provider)).toHaveLength(1);
     expect(JSON.stringify(requests[3])).not.toContain('ALPHA-27');
 
     conversation.newChat();
     chatView.setCurrentSession(loadSession(storedId));
     await conversation.submit('What did we decide about ALPHA-27 earlier?');
-    expect(requests[4].messages.map((message) => message.role))
+    const restored = conversationMessages(requests[4], provider);
+    expect(restored.map((message) => message.role))
       .toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user']);
-    expect(textOf(requests[4].messages[0])).toBe(questions[0]);
-    expect(textOf(requests[4].messages[5])).toContain('Answer 3:');
+    expect(textOf(restored[0])).toBe(questions[0]);
+    expect(textOf(restored[5])).toContain('Answer 3:');
     expect(JSON.stringify(requests[4])).not.toContain('topic of this new conversation');
     expect(chatView.getCurrentSession().id).toBe(storedId);
   });
@@ -191,9 +202,10 @@ describe('conversation submit to HTTP request continuity', () => {
     expect(loadSession(restored.id).messages).toHaveLength(2);
     await conversation.submit('What was my RESTORED-TOPIC question?');
     expect(requests).toHaveLength(2);
-    expect(requests[1].messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
-    expect(textOf(requests[1].messages[0])).toBe('Earlier RESTORED-TOPIC question');
-    expect(textOf(requests[1].messages[1])).toBe('Earlier RESTORED-TOPIC answer');
+    const messages = conversationMessages(requests[1], 'openai');
+    expect(messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    expect(textOf(messages[0])).toBe('Earlier RESTORED-TOPIC question');
+    expect(textOf(messages[1])).toBe('Earlier RESTORED-TOPIC answer');
     expect(JSON.stringify(requests[1])).not.toContain('DELAYED-OLD-TURN');
     expect(loadSession(restored.id).messages).toHaveLength(4);
     delayedReceived = null;
@@ -225,10 +237,11 @@ describe('conversation submit to HTTP request continuity', () => {
     expect(planningInput.requestContext[1].content).toContain('Answer 1: proposal reference ALPHA-27.');
     expect(textOf(requests[2].messages.at(-1))).toContain('originalRequest');
     expect(requests[2].stream).toBe(false);
-    expect(requests[3].messages.slice(0, 2).map((message) => message.role)).toEqual(['user', 'assistant']);
-    expect(textOf(requests[3].messages[0])).toBe('What are your recommendations for ALPHA-27?');
-    expect(textOf(requests[3].messages[1])).toContain('Answer 1: proposal reference ALPHA-27.');
-    expect(textOf(requests[3].messages.at(-1))).toContain('Explain the second ALPHA-27 recommendation.');
+    const executor = conversationMessages(requests[3], 'openai');
+    expect(executor.slice(0, 2).map((message) => message.role)).toEqual(['user', 'assistant']);
+    expect(textOf(executor[0])).toBe('What are your recommendations for ALPHA-27?');
+    expect(textOf(executor[1])).toContain('Answer 1: proposal reference ALPHA-27.');
+    expect(textOf(executor.at(-1))).toContain('Explain the second ALPHA-27 recommendation.');
     expect(chatView.getCurrentSession().messages).toHaveLength(4);
   });
 
@@ -244,10 +257,10 @@ describe('conversation submit to HTTP request continuity', () => {
     const reply = await sendMessages({ url, provider, apiPath: '/v1', model: 'test-model' }, messages);
     expect(reply).toContain('ALPHA-27');
     const wire = requests[0];
-    const conversation = provider === 'claude' ? wire.messages : wire.messages.slice(1);
+    const conversation = conversationMessages(wire, provider);
     expect(conversation.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
     expect(conversation.map(textOf)).toEqual(messages.slice(1).map(textOf));
-    if (provider === 'claude') expect(wire.system).toBe('Current trusted persona');
-    else expect(wire.messages[0]).toEqual(messages[0]);
+    const system = provider === 'claude' ? wire.system : textOf(wire.messages[0]);
+    expect(system).toContain('Current trusted persona\n\nClaric runtime context');
   });
 });
