@@ -95,38 +95,40 @@ export function textMismatchDetail(wanted, actual) {
     return `expected ${wanted.length} chars, received ${actual.length}; first mismatch at ${offset}; expected ${code(wanted)}, received ${code(actual)}`;
 }
 
-/** Reconcile one leaked deletion only at the offset proven by fresh XML. */
+/** Reconcile plain tracked deletions only at the positions proven by fresh XML. */
 export function matchesReviewedDeletion(state, value) {
-    if (typeof value !== 'string') return false;
+    // A deletion-only stream cannot prove the paragraph's visible boundary.
+    if (typeof value !== 'string' || !state.text.length || !state.reviewedDeletions?.length) return false;
     const reviewed = normalizeWordText(value);
-    return !!state.reviewedDeletions?.some(({ offset, text }) =>
-        reviewed === state.text.slice(0, offset) + text + state.text.slice(offset));
+    if (reviewed.length <= normalizeWordText(state.text).length) return false;
+    // A host may include some deletions and omit others. Keep both possible
+    // positions when visible text and a deletion share the same prefix.
+    let positions = new Set([0]);
+    let offset = 0;
+    for (const deletion of state.reviewedDeletions) {
+        const visible = normalizeWordText(state.text.slice(offset, deletion.offset));
+        const deleted = normalizeWordText(deletion.text);
+        const next = new Set();
+        for (const position of positions) {
+            if (!reviewed.startsWith(visible, position)) continue;
+            const end = position + visible.length;
+            next.add(end);
+            if (reviewed.startsWith(deleted, end)) next.add(end + deleted.length);
+        }
+        if (!next.size) return false;
+        positions = next;
+        offset = deletion.offset;
+    }
+    const tail = normalizeWordText(state.text.slice(offset));
+    return reviewed.endsWith(tail) && positions.has(reviewed.length - tail.length);
 }
 
-function plainRevisionText(revision, revisionElement, textElement) {
-    if (revision?.namespaceURI !== W || revision.localName !== revisionElement) return '';
+function plainDeletedText(revision) {
     const runs = Array.from(revision.children);
     if (runs.some((run) => run.namespaceURI !== W || run.localName !== 'r')) return '';
     const children = runs.flatMap((run) => Array.from(run.children));
-    if (children.some((node) => node.namespaceURI !== W || !['rPr', textElement].includes(node.localName))) return '';
-    return children.filter((node) => node.localName === textElement).map((node) => node.textContent).join('');
-}
-
-function reviewedDeletions(paragraph, visibleLength) {
-    const content = Array.from(paragraph.children).filter((node) => node.namespaceURI !== W
-        || !['pPr', 'bookmarkStart', 'bookmarkEnd', 'proofErr'].includes(node.localName));
-    const candidates = [];
-    // Mac Word sometimes includes the deletion following an opening insertion.
-    if (content.length > 2) {
-        const leading = plainRevisionText(content[0], 'ins', 't');
-        const deleted = plainRevisionText(content[1], 'del', 'delText');
-        if (leading && deleted) candidates.push({ offset: leading.length, text: deleted });
-    }
-    // A further rewrite can split the insertion into several revisions. The
-    // earlier deletion can still be read after the last visible character.
-    const trailing = plainRevisionText(content.at(-1), 'del', 'delText');
-    if (visibleLength && trailing) candidates.push({ offset: visibleLength, text: trailing });
-    return candidates;
+    if (children.some((node) => node.namespaceURI !== W || !['rPr', 'delText'].includes(node.localName))) return '';
+    return children.filter((node) => node.localName === 'delText').map((node) => node.textContent).join('');
 }
 
 export function wordErrorDetail(error) {
@@ -204,6 +206,7 @@ export function revisionTextState(ooxml, { paragraph = false, currentText = null
     let text = '';
     const segments = [];
     const nativeTokens = [];
+    const deletedRuns = [];
     const protectedSpans = [];
     const fields = [];
     const linkedTargets = [];
@@ -264,6 +267,11 @@ export function revisionTextState(ooxml, { paragraph = false, currentText = null
         if (element.namespaceURI !== W) return;
         const name = element.localName;
         if (name === 'del' || name === 'moveFrom') {
+            if (paragraph && name === 'del' && element.parentElement?.localName === 'p'
+                && element.parentElement.namespaceURI === W) {
+                const deleted = plainDeletedText(element);
+                if (deleted) deletedRuns.push({ offset: text.length, text: deleted });
+            }
             hasHiddenContent = true;
             boundary = true;
             return;
@@ -360,7 +368,7 @@ export function revisionTextState(ooxml, { paragraph = false, currentText = null
     return { text, segments, nativeTokens, hasRevisions, hasHiddenContent, protectedStructure, paragraphCount,
         inlineFingerprint: inlineObjects.length ? JSON.stringify([inlineObjects, linkedTargets]) : null,
         reviewedDeletions: paragraph && paragraphCount === 1 && scopeParagraph && !protectedStructure && !protectedSpans.length
-            && hasHiddenContent ? reviewedDeletions(scopeParagraph, text.length) : null,
+            && hasHiddenContent ? deletedRuns : null,
         protectedSpans, fieldOnlyProtection: protectedStructure && !nonFieldProtection,
         fingerprint: structure && linkedTargets.length ? JSON.stringify([structure, linkedTargets]) : structure };
 }

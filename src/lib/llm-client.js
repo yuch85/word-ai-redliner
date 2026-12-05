@@ -73,7 +73,7 @@ export function stripThinkTags(text, log) {
  *
  * Removes:
  *   - Bold markers: **text** -> text
- *   - Italic markers: *text* -> text (but not bullet-point asterisks at line start)
+ *   - Italic markers: *text* -> text
  *   - Heading markers: ### heading -> heading
  *   - Inline code: `code` -> code
  *   - Code fences: ```...``` -> content only
@@ -85,51 +85,30 @@ export function stripThinkTags(text, log) {
  *
  * @param {string} text - LLM response text potentially containing markdown
  * @param {function} [log] - Optional logging callback (message, type)
+ * @param {string} [sourceText] - Original prose whose literal markup must survive
  * @returns {string} Text with markdown formatting artifacts removed
  */
-export function stripMarkdown(text, log) {
+export function stripMarkdown(text, log, sourceText = '') {
   if (!text) return text;
 
   let cleaned = text;
-  let hadMarkdown = false;
+  // If this marker style already occurs in the source, we cannot reliably
+  // distinguish new presentation markup from document content.
+  const strip = (pattern, replacement) => {
+    if (sourceText.search(pattern) === -1) cleaned = cleaned.replace(pattern, replacement);
+  };
 
-  // Strip code fences (```language ... ```)
-  const pass1 = cleaned.replace(/```[\s\S]*?```/g, (match) => {
-    // Extract content between fences, removing the fence lines themselves
-    const lines = match.split('\n');
-    // Remove first line (```lang) and last line (```)
-    return lines.slice(1, -1).join('\n');
-  });
-  if (pass1 !== cleaned) hadMarkdown = true;
-  cleaned = pass1;
+  strip(/```[\s\S]*?```/g, (match) => match.split('\n').slice(1, -1).join('\n'));
+  strip(/^#{1,6}[ \t]+/gm, '');
+  strip(/\*\*(.+?)\*\*/g, '$1');
+  strip(/__(.+?)__/g, '$1');
+  // An opening emphasis marker cannot be the suffix of a word or use a
+  // closing star from a different paragraph (e.g. author and footnote marks).
+  strip(/(?<![\p{L}\p{N}*])\*([^\s*](?:[^*\r\n]*?[^\s*])?)\*/gu, '$1');
+  strip(/^\*[ \t]+/gm, '');
+  strip(/`([^`\r\n]+)`/g, '$1');
 
-  // Strip heading markers (### at start of line)
-  const pass2 = cleaned.replace(/^#{1,6}\s+/gm, '');
-  if (pass2 !== cleaned) hadMarkdown = true;
-  cleaned = pass2;
-
-  // Strip bold markers (**text** or __text__)
-  const pass3 = cleaned.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1');
-  if (pass3 !== cleaned) hadMarkdown = true;
-  cleaned = pass3;
-
-  // Strip italic markers (*text* or _text_) — but NOT bullet-point asterisks at line start
-  // Only match *text* that is NOT at the start of a line (bullet points)
-  const pass4 = cleaned.replace(/(?<!^)(?<![\n])\*([^\s*][^*]*?)\*/gm, '$1');
-  if (pass4 !== cleaned) hadMarkdown = true;
-  cleaned = pass4;
-
-  // Strip bullet-point asterisks at line start (* item -> item)
-  const pass5 = cleaned.replace(/^\*\s+/gm, '');
-  if (pass5 !== cleaned) hadMarkdown = true;
-  cleaned = pass5;
-
-  // Strip inline code backticks (`code` -> code)
-  const pass6 = cleaned.replace(/`([^`]+)`/g, '$1');
-  if (pass6 !== cleaned) hadMarkdown = true;
-  cleaned = pass6;
-
-  if (hadMarkdown && typeof log === 'function') {
+  if (cleaned !== text && typeof log === 'function') {
     log('Stripped markdown formatting from response', 'info');
   }
 

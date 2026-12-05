@@ -28,9 +28,6 @@ export async function verifyMutationText(context, range, expected, options = {},
         }
         if (mismatches.length) {
             const mismatch = mismatches.join('; ');
-            // Previously only pre-write serializer mismatches were captured,
-            // leaving the actual failed mutation without read-back evidence.
-            // Full text/XML stays in the explicitly exported context report.
             try {
                 recordNativeTextMismatch(read, state, {
                     phase: 'post-write', expectedText: wanted, mismatch, contextScope: options.contextScope,
@@ -66,9 +63,17 @@ export async function verifyMutationText(context, range, expected, options = {},
         if (xml) {
             await context.sync();
             const state = resolveRevisionRead(target, xml, readOptions);
-            const projection = projectNativeText(state, current.value, { trimEnd: !options.paragraph });
+            const reviewed = xml.currentText?.value;
+            const projection = typeof reviewed === 'string'
+                ? projectNativeText(state, reviewed, { trimEnd: !options.paragraph }) : null;
             if (projection) actual = comparable(projection.text);
-            else if (singleParagraphContent && matchesReviewedDeletion(state, current.value)) actual = comparable(state.text);
+            else if (singleParagraphContent && matchesReviewedDeletion(state, reviewed)) actual = comparable(state.text);
+            if (actual !== wanted) {
+                try {
+                    recordNativeTextMismatch(xml, state, { phase: 'post-write', expectedText: wanted,
+                        mismatch: textMismatchDetail(wanted, actual), contextScope: options.contextScope });
+                } catch { /* diagnostics must not mask an uncertain write */ }
+            }
         }
     }
     if (actual !== wanted) {

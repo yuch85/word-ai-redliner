@@ -93,6 +93,50 @@ test('valid candidates do not need an extra model call', async () => {
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  'That section is outside the passage you gave me to amend, so the heading needs to be corrected there.',
+  'The numbering error you identified does not occur in this passage.',
+  'The passage you gave me to amend contains none of the affected content.\nThe fix belongs in the next section.',
+  '这段是您给我修改的文本，里面没有这个标题。',
+  '===COMMENT===\nThe heading needs a second review.',
+])('repairs an editorial aside embedded among otherwise valid paragraphs: %s', async (aside) => {
+  const edited = source[0].replace('original', 'updated');
+  const send = jest.fn().mockResolvedValueOnce([edited, '---', aside, source[1]].join('\n'))
+    .mockResolvedValueOnce([edited, source[1]].join('\n'));
+  const [result] = await processChunksParallel([chunk()], options(send));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1].at(-1).content).toContain('Remove the explanation and any separators accompanying it');
+  expect(result).toMatchObject({ status: 'fulfilled', amendment: [edited, source[1]].join('\n'), comment: null });
+});
+
+test('an editorial aside that persists after repair cannot become a proposal', async () => {
+  const send = jest.fn().mockResolvedValue([...source, 'Note: no changes were needed.'].join('\n'));
+  const [result] = await processChunksParallel([chunk()], options(send));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(result).toMatchObject({ status: 'rejected', amendment: null, comment: null });
+  expect(result.error).toMatch(/failed after repair.*editorial explanation/);
+});
+
+test('preserves existing or explicitly requested marker-like document text', () => {
+  const line = 'The passage you gave me to amend is a required exhibit.';
+  const document = chunk({ paragraphs: [...source, line].map((text) => ({ text })) });
+  const after = [...source, line].join('\n');
+  expect(checkChunkAmendment(document, after).valid).toBe(true);
+  expect(checkChunkAmendment(chunk(), after, { instruction: `Append "${line}"` }).valid).toBe(true);
+  expect(checkChunkAmendment(chunk(), [...source, 'The issue you identified has been fixed.'].join('\n')).valid).toBe(true);
+});
+
+test('literal author and correspondence asterisks survive a framed amendment', async () => {
+  const paragraphs = ['A. Author*, B. Reviewer', '* Correspondence to:', 'Contact: author', 'See section 2.1.']
+    .map((text, index) => index === 2 ? { text, protectedSpans: [{ start: 9, end: 15 }] } : { text });
+  const send = jest.fn(async (_config, messages) => messages.find((message) => message.role === 'user').content
+    .split('[AMEND THIS TEXT]\n')[1].split('\n[END TEXT]')[0].replace('2.1.', '2.2.'));
+  const [result] = await processChunksParallel([chunk({ paragraphs })], options(send));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(result).toMatchObject({ status: 'fulfilled',
+    amendment: 'A. Author*, B. Reviewer\n* Correspondence to:\nContact: author\nSee section 2.2.' });
+});
+
 test('cancellation after a check prevents the repair request', async () => {
   const controller = new AbortController();
   const send = jest.fn(async () => { controller.abort(); return 'Short.'; });

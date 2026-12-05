@@ -6,6 +6,7 @@ import { parseDocument } from '../src/lib/document-parser.js';
 import { readSelectionText, readSelectionContent, readSelectionSnippet, applySelectionAmendment } from '../src/taskpane/word-actions.js';
 import { readDocumentEditSnapshot, anchorDocumentEdit, applyDocumentEdit } from '../src/taskpane/document-edit-actions.js';
 import { applyChunkResults, bookmarkChunkRanges } from '../src/lib/reassembler.js';
+import { getNativeTextDiagnostics } from '../src/lib/native-text-diagnostics.js';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -641,6 +642,39 @@ test('whole-document reassembly verifies a fresh paragraph after a boundary rewr
     expect(result).toMatchObject({ amendmentsApplied: 1, appliedParagraphs: 1, errors: [], uncertainChunkIds: [] });
     expect((await parseDocument()).paragraphs[0].text).toBe(after);
 });
+
+test.each(['exact deletions', 'extra character', 'wrong location'])(
+    'whole-document reassembly checks interior tracked deletions in Word read-back: %s', async (scenario) => {
+        const prefix = 'The pilot cites section 4.8';
+        const leaked = '; an earlier draft claimed a different outcome';
+        const suffix = '. Further tests are planned.';
+        const after = prefix.replace('4.8', '5.6') + suffix;
+        const w = world([{ text: prefix }, { text: leaked, type: 'del', id: 'old' },
+            { text: '; an omitted deletion', type: 'del', id: 'omitted' }, { text: suffix }],
+        { nativeReviewed: true, padding: true, revisedPadding: true, exportContiguousRevisions: true,
+            reviewedTransform(text, { wholeParagraph }) {
+                if (!wholeParagraph || !w.writes.length) return text;
+                const offset = scenario === 'wrong location' ? text.length : prefix.length;
+                return text.slice(0, offset) + leaked + (scenario === 'extra character' ? '!' : '') + text.slice(offset);
+            } });
+        const parsed = await parseDocument();
+        const chunk = { id: 'section', startIndex: 0, endIndex: 0, paragraphs: parsed.paragraphs };
+        const contextScope = Symbol('interior-deletion-read-back');
+        w.scope.insertBookmark('_section');
+        const result = await applyChunkResults([{ chunkId: 'section', chunk, status: 'fulfilled', amendment: after }],
+            new Map([['section', '_section']]), { trackChangesEnabled: true, log: jest.fn(), contextScope });
+        expect(w.state().text).toBe(after);
+        expect(w.atoms.filter((atom) => atom.id === 'old').map((atom) => atom.text).join('')).toBe(leaked);
+        if (scenario === 'exact deletions') {
+            expect(result).toMatchObject({ amendmentsApplied: 1, appliedParagraphs: 1, errors: [], uncertainChunkIds: [] });
+        } else {
+            expect(result).toMatchObject({ amendmentsApplied: 0, appliedParagraphs: 0, uncertainChunkIds: ['section'] });
+            expect(result.errors[0]).toMatch(/Native read-back differs from the proposal/);
+            expect(getNativeTextDiagnostics(contextScope)).toEqual(expect.arrayContaining([
+                expect.objectContaining({ phase: 'post-write', expectedText: after, actualText: after }),
+            ]));
+        }
+    });
 
 test.each([applyTokenMapStrategy, applySentenceDiffStrategy, applyCharDiffStrategy])('every strategy edits current text without touching identical old deletions: %p', async (strategy) => {
     const w = world([{ text: 'cat ', type: 'del', id: 'old' }, { text: 'cat cat', type: 'ins', id: 'first-round' }]);
