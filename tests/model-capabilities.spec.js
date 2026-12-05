@@ -10,6 +10,9 @@ const {
   isTemperatureSupported,
   getThinkingHint,
   getTemperatureHint,
+  normalizeMaxOutputTokens,
+  chatOutputTokens,
+  anthropicOutputTokens,
 } = require('../src/lib/model-capabilities.js');
 
 describe('model capabilities', () => {
@@ -450,6 +453,36 @@ describe('Claude model capabilities', () => {
     expect(profile.options[0].label).toBe('Default (Medium)');
     expect(buildThinkingRequest(profile, 'off')).toEqual({});
     expect(isTemperatureSupported(profile, 'high')).toBe(false);
+  });
+
+  test('Zhongkeyu Opus 5.5 carries a built-in output budget per effort level', () => {
+    const profile = getModelCapabilities('zhongkeyu', 'claude-opus-5-5');
+    expect(chatOutputTokens(profile, 'default')).toBe(16384);
+    expect(chatOutputTokens(profile, 'high')).toBe(32768);
+    expect(chatOutputTokens(profile, 'max')).toBe(65536);
+    // A configured budget wins, and it is frozen with the profile.
+    expect(chatOutputTokens(profile, 'high', 65536)).toBe(65536);
+    expect(() => { profile.outputTokens.high = 1; }).toThrow();
+    // Other models have none and rely on the provider default.
+    expect(chatOutputTokens(getModelCapabilities('zhongkeyu', 'deepseek-v4-pro'), 'high')).toBeUndefined();
+    expect(chatOutputTokens(getModelCapabilities('zhongkeyu', 'deepseek-v4-pro'), 'high', 16000)).toBe(16000);
+  });
+
+  test('normalizes an optional output budget', () => {
+    expect(normalizeMaxOutputTokens(32768)).toBe(32768);
+    expect(normalizeMaxOutputTokens(4096.6)).toBe(4097);
+    expect(normalizeMaxOutputTokens(8)).toBe(256);
+    expect(normalizeMaxOutputTokens(5_000_000)).toBe(1_000_000);
+    for (const unset of [undefined, null, '', '32768', 0, -5, Number.NaN]) {
+      expect(normalizeMaxOutputTokens(unset)).toBeUndefined();
+    }
+  });
+
+  test('Anthropic budgets leave room for the answer on top of a thinking budget', () => {
+    expect(anthropicOutputTokens({})).toBe(16384);
+    expect(anthropicOutputTokens({ thinking: { budget_tokens: 16384 } })).toBe(24576);
+    expect(anthropicOutputTokens({ output_config: { effort: 'high' } })).toBe(16384);
+    expect(anthropicOutputTokens({ output_config: { effort: 'max' } })).toBe(65536);
   });
 
   test('other gateway Claude models keep the generic profile', () => {

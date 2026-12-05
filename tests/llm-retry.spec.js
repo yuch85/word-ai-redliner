@@ -173,6 +173,24 @@ describe('generation retry policy', () => {
     await expect(sendMessages(CONFIG, MESSAGES)).rejects.toThrow('Invalid JSON');
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
+
+  test('logs why a reply cut off short of its requested budget is re-requested', async () => {
+    global.fetch.mockResolvedValue({
+      ok: true, headers: { get: () => 'application/json' },
+      json: async () => ({
+        choices: [{ message: { content: 'half' }, finish_reason: 'length' }],
+        usage: { completion_tokens: 4096 },
+      }),
+    });
+    const log = jest.fn();
+    const outcome = observe(sendMessages({ ...CONFIG, maxTokens: 32768 }, MESSAGES, log));
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(1125);
+    const { error } = await outcome;
+    expect(error.message).toContain('short of the 32768 requested');
+    expect(log).toHaveBeenCalledWith(
+      'LLM request failed (output stopped short of its token budget); retrying (1/2) in 1.1s.', 'warning');
+  });
 });
 
 describe('cancellation and retry budgets', () => {

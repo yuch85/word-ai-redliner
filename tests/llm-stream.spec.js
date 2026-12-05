@@ -364,15 +364,15 @@ describe('Anthropic streaming transport (claude provider)', () => {
     expect(JSON.parse(init.body).stream).toBe(true);
   });
 
-  test('rejects a stream that ends with stop_reason max_tokens', async () => {
+  test('rejects a stream that ends with stop_reason max_tokens and reports the budget it used', async () => {
     global.fetch = jest.fn(async () => sseResponse([
       anthropicEvent('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'half' } }),
-      anthropicEvent('message_delta', { delta: { stop_reason: 'max_tokens' } }),
+      anthropicEvent('message_delta', { delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 16384 } }),
       anthropicEvent('message_stop', {}),
     ]));
 
     await expect(sendMessagesStream(CLAUDE, [{ role: 'user', content: 'Hi' }], {}))
-      .rejects.toThrow(/stop_reason=max_tokens|truncated/);
+      .rejects.toThrow(/stop_reason=max_tokens\): the response used all 16384 output tokens/);
   });
 
   test('a closed stream without message_stop or stop_reason is rejected', async () => {
@@ -583,5 +583,49 @@ describe('stream / response truncation detection', () => {
     const tokens = [];
     await expect(sendPromptStream(CONFIG, 'prompt', (t) => tokens.push(t))).resolves.toBe('Complete answer');
     expect(tokens).toEqual(['Complete answer']);
+  });
+
+  test('a length-terminated stream names the usage the backend sent', async () => {
+    const lengthLine = (completionTokens) => `data: ${JSON.stringify({
+      choices: [{ delta: {}, finish_reason: 'length' }], usage: { completion_tokens: completionTokens },
+    })}\n`;
+    global.fetch = jest.fn(async () => sseResponse([lengthLine(2100), 'data: [DONE]\n']));
+
+    // Without a requested budget there is no shortfall to retry.
+    await expect(sendPromptStream(CONFIG, 'prompt', () => {}))
+      .rejects.toThrow(/stopped after 2100 output tokens; Claric sent no max_tokens/);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+
+    const opus = {
+      url: 'https://zhongkeyu.com', apiKey: 'k', provider: 'zhongkeyu',
+      model: 'claude-opus-5-5', thinkingLevel: 'high',
+    };
+    jest.useFakeTimers();
+    try {
+      // Nothing was shown yet, so a reply short of the budget is re-requested once.
+      const outcome = sendPromptStream(opus, 'Polish.', () => {}).then(() => null, (error) => error);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(2000);
+      await expect(outcome).resolves.toThrow(/short of the 32768 requested/);
+      expect(global.fetch).toHaveBeenCalledTimes(3);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a stream that already showed text is never replayed, even when the stop was early', async () => {
+    const lengthLine = `data: ${JSON.stringify({
+      choices: [{ delta: {}, finish_reason: 'length' }], usage: { completion_tokens: 1000 },
+    })}\n`;
+    global.fetch = jest.fn(async () => sseResponse([sseLine('Half an amendment'), lengthLine, 'data: [DONE]\n']));
+    const config = {
+      url: 'https://zhongkeyu.com', apiKey: 'k', provider: 'zhongkeyu',
+      model: 'claude-opus-5-5', thinkingLevel: 'high',
+    };
+
+    await expect(sendPromptStream(config, 'Polish.', () => {}))
+      .rejects.toThrow(/short of the 32768 requested/);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -18,7 +18,7 @@ import { KNOWN_PROVIDERS, defaultProviderConfig } from '../lib/providers.js';
 import {
     KNOWN_IMAGE_PROVIDERS, defaultImageProviderConfig, imageSizesFor, DEFAULT_IMAGE_SIZE,
 } from '../lib/image-providers.js';
-import { THINKING_LEVEL_VALUES } from '../lib/model-capabilities.js';
+import { THINKING_LEVEL_VALUES, normalizeMaxOutputTokens } from '../lib/model-capabilities.js';
 import { TOOL_LOOP_LIMITS } from '../lib/tool-registry.js';
 import { providerRequestConfig, normalizeProviderProfiles } from '../lib/provider-profiles.js';
 import { THEME_PREFERENCES } from './ui/theme.js';
@@ -98,7 +98,7 @@ appState.commentQueue = new CommentQueue((message, type) => appState.log(message
  * backend id without adding non-user data to the persisted provider entry.
  *
  * @param {object} [state] - App state (defaults to the shared appState)
- * @returns {{ provider: string, url: string, apiKey: string, model: string, apiPath: string, thinkingLevel: string, temperature: number }}
+ * @returns {{ provider: string, url: string, apiKey: string, model: string, apiPath: string, thinkingLevel: string, temperature: number, maxTokens?: number }}
  */
 export function getActiveBackendConfig(state = appState) {
     const provider = state.config.backend;
@@ -142,7 +142,7 @@ export function isImageModelReady(state = appState) {
  *
  * @param {object} defaults - The built-in default entry for this provider
  * @param {object} saved - The persisted entry (possibly partial/corrupt)
- * @returns {{url: string, apiKey: string, model: string, apiPath: string, thinkingLevel: string, temperature: number}}
+ * @returns {{url: string, apiKey: string, model: string, apiPath: string, thinkingLevel: string, temperature: number, maxTokens?: number}}
  */
 function normalizeProviderEntry(defaults, saved) {
     return {
@@ -158,6 +158,9 @@ function normalizeProviderEntry(defaults, saved) {
             : (Number.isFinite(defaults.temperature) && defaults.temperature >= 0 && defaults.temperature <= 2
                 ? defaults.temperature
                 : DEFAULT_TEMPERATURE),
+        // Optional `max_tokens` override. Absent means the model's built-in
+        // output budget or the provider default applies.
+        maxTokens: normalizeMaxOutputTokens(saved.maxTokens) ?? normalizeMaxOutputTokens(defaults.maxTokens),
     };
 }
 

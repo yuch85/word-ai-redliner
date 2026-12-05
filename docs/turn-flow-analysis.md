@@ -291,7 +291,7 @@ families = countIntentFamilies(text)            // 插图/表格/追加/格式/�
 | 有会话历史 | `sendMessagesStream`（保留角色） |
 | 无历史 | `sendPromptStream`（扁平 prompt；reasoning 通道在此被丢弃） |
 | 流被截断（无 [DONE]/finish_reason）| 客户端抛错 → markError |
-| finish_reason=length | "LLM output truncated (finish_reason=length)…Reduce the scope…"（llm-client.js:386-393） |
+| finish_reason=length | "LLM output truncated (finish_reason=length): …" → markError。消息按 `usage` 区分三种情形（llm-client.js `_outputTruncatedError`）：用量达到请求的 `max_tokens`（思考 + 正文共用预算）→ 建议调高 Max output tokens 或降低思考级别；用量低于请求预算 → 判定网关提前截断，自动重发一次；后端未报告用量 → 不重发，按未知处理 |
 
 成功后 `msg.setText(answer)` 重渲染（流式期间原始 token 含 think 标签，最终剥离）。
 

@@ -910,6 +910,24 @@ describe('model-specific generation parameters', () => {
     });
   });
 
+  test('a configured output budget overrides the built-in one, or supplies one where none exists', async () => {
+    const opus = {
+      url: 'https://zhongkeyu.com', apiKey: 'k', provider: 'zhongkeyu',
+      model: 'claude-opus-5-5', thinkingLevel: 'high', temperature: 1,
+    };
+    const lastBody = async (config) => { global.fetch.mockClear(); return bodyFor(config); };
+    expect((await lastBody({ ...opus, maxTokens: 65536 })).max_tokens).toBe(65536);
+    const plain = await lastBody({
+      url: 'https://zhongkeyu.com', apiKey: 'k', provider: 'zhongkeyu',
+      model: 'deepseek-v4-pro', thinkingLevel: 'default', temperature: 1, maxTokens: 16000,
+    });
+    expect(plain).toEqual(expect.objectContaining({ model: 'deepseek-v4-pro', max_tokens: 16000 }));
+    // An unusable budget is ignored, so the built-in value still applies.
+    for (const invalid of ['65536', 0, -1, Number.NaN]) {
+      expect((await lastBody({ ...opus, maxTokens: invalid })).max_tokens).toBe(32768);
+    }
+  });
+
   test('vLLM Qwen3 sends enable_thinking and a token budget', async () => {
     const body = await bodyFor({
       url: '/vllm', apiKey: '', provider: 'vllm', model: 'qwen3.5-35b-a3b',
@@ -1140,6 +1158,111 @@ describe('model-specific generation parameters', () => {
 // Anthropic Messages API transport (claude provider)
 // ============================================================================
 
+describe('output truncation diagnostics', () => {
+  const OPUS = {
+    url: 'https://zhongkeyu.com', apiKey: 'k', provider: 'zhongkeyu',
+    model: 'claude-opus-5-5', thinkingLevel: 'high', temperature: 1,
+  };
+  const truncated = (usage) => ({
+    ok: true,
+    json: async () => ({
+      choices: [{ message: { content: 'half' }, finish_reason: 'length' }],
+      ...(usage ? { usage } : {}),
+    }),
+  });
+
+  beforeEach(() => {
+    global.fetch = jest.fn();
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    global.fetch = undefined;
+    jest.useRealTimers();
+  });
+
+  /** Sends once and returns the rejection, after letting any permitted retry run. */
+  async function rejection(config, response) {
+    global.fetch.mockResolvedValue(response);
+    const outcome = sendMessages(config, [{ role: 'user', content: 'Hi' }])
+      .then(() => null, (error) => error);
+    await jest.advanceTimersByTimeAsync(0);
+    const afterFirstAttempt = global.fetch.mock.calls.length;
+    await jest.advanceTimersByTimeAsync(5000);
+    return { error: await outcome, afterFirstAttempt };
+  }
+
+  test('a reply that used the whole budget reports the budget and the thinking share', async () => {
+    const { error, afterFirstAttempt } = await rejection(OPUS, truncated({
+      completion_tokens: 32700, completion_tokens_details: { reasoning_tokens: 32100 },
+    }));
+    // A few uncounted tokens in the final chunk do not turn an exhausted
+    // budget into an early stop.
+    expect(error.message).toBe(
+      'LLM output truncated (finish_reason=length): the response used all 32768 output tokens allowed by '
+      + 'max_tokens (32100 of them thinking). Thinking and the answer share this budget. Raise Max output '
+      + 'tokens in Settings or choose a lower thinking level. Reduce the scope and retry.'
+    );
+    expect(error).toMatchObject({ outputTruncated: true, retryable: false, maxTokens: 32768, completionTokens: 32700 });
+    expect(afterFirstAttempt).toBe(1);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('a reply cut off short of the requested budget is re-requested once, then reports the shortfall', async () => {
+    const { error, afterFirstAttempt } = await rejection(OPUS, truncated({ completion_tokens: 4096 }));
+    expect(error.message).toBe(
+      'LLM output truncated (finish_reason=length): the backend stopped after 4096 output tokens, short of the '
+      + '32768 requested (max_tokens). The provider may cap output below the requested budget, or the generation '
+      + 'was interrupted. Retry; if it repeats, lower the thinking level.'
+    );
+    expect(error).toMatchObject({
+      outputTruncated: true, retryable: true, maxTokens: 32768, completionTokens: 4096,
+      retryReason: 'output stopped short of its token budget',
+    });
+    // One more attempt only: a provider cap would otherwise repeat the wait.
+    expect(afterFirstAttempt).toBe(1);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('a reply that recovers on the second attempt resolves normally', async () => {
+    global.fetch.mockResolvedValueOnce(truncated({ completion_tokens: 4096 })).mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'whole' }, finish_reason: 'stop' }] }),
+    });
+    const outcome = sendMessages(OPUS, [{ role: 'user', content: 'Hi' }]);
+    await jest.advanceTimersByTimeAsync(5000);
+    await expect(outcome).resolves.toBe('whole');
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('without token usage the stop cannot be judged, so the reply is not re-requested', async () => {
+    const { error, afterFirstAttempt } = await rejection(OPUS, truncated());
+    expect(error.message).toBe(
+      'LLM output truncated (finish_reason=length): the response ended at an output token limit (max_tokens 32768; '
+      + 'the backend reported no token usage). Thinking and the answer share this budget. Raise Max output tokens '
+      + 'in Settings or choose a lower thinking level. Reduce the scope and retry.'
+    );
+    expect(error).toMatchObject({ outputTruncated: true, retryable: false, completionTokens: null });
+    expect(afterFirstAttempt).toBe(1);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('a provider default limit points at the Max output tokens setting', async () => {
+    const { error, afterFirstAttempt } = await rejection(
+      { url: 'https://zhongkeyu.com', apiKey: 'k', provider: 'zhongkeyu', model: 'deepseek-v4-pro' },
+      truncated({ completion_tokens: 8192 })
+    );
+    expect(error.message).toBe(
+      'LLM output truncated (finish_reason=length): the backend stopped after 8192 output tokens; Claric sent no '
+      + 'max_tokens, so the provider\'s default limit applied. Set Max output tokens in Settings, choose a lower '
+      + 'thinking level, or reduce the scope and retry.'
+    );
+    expect(error).toMatchObject({ outputTruncated: true, retryable: false, maxTokens: undefined, completionTokens: 8192 });
+    expect(afterFirstAttempt).toBe(1);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Anthropic transport (claude provider)', () => {
   let realAbortController;
   const CLAUDE = {
@@ -1255,6 +1378,24 @@ describe('Anthropic transport (claude provider)', () => {
     });
     await expect(sendMessages(CLAUDE, [{ role: 'user', content: 'Hi' }]))
       .rejects.toThrow(/truncated/);
+  });
+
+  test('a configured output budget replaces the Anthropic default', async () => {
+    await sendMessages({ ...CLAUDE, maxTokens: 32768 }, [{ role: 'user', content: 'Hi' }]);
+    expect(JSON.parse(global.fetch.mock.calls[0][1].body).max_tokens).toBe(32768);
+  });
+
+  test('reports the budget a truncated reply used up and does not re-request it', async () => {
+    global.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        stop_reason: 'max_tokens', content: [{ type: 'text', text: 'half' }], usage: { output_tokens: 16384 },
+      }),
+    });
+    const error = await sendMessages(CLAUDE, [{ role: 'user', content: 'Hi' }]).catch((err) => err);
+    expect(error.message).toContain('the response used all 16384 output tokens allowed by max_tokens');
+    expect(error).toMatchObject({ outputTruncated: true, retryable: false, maxTokens: 16384 });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 
   test('an explicit apiFormat dispatches without the provider id', async () => {

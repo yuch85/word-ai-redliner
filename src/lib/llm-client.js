@@ -15,6 +15,8 @@ import {
   resolveThinkingLevel,
   buildThinkingRequest,
   isTemperatureSupported,
+  chatOutputTokens,
+  anthropicOutputTokens,
 } from './model-capabilities.js';
 import { getProviderPreset } from './providers.js';
 import { withModelRetry } from './model-retry.js';
@@ -324,10 +326,6 @@ function buildRequestConfig(config) {
   return { url, headers };
 }
 
-// Opus 5.5 counts adaptive thinking and visible text towards the same limit.
-// Set a budget explicitly so the gateway's default does not cap both.
-const ZHONGKEYU_CLAUDE_MAX_TOKENS = { high: 32768, xhigh: 65536, max: 65536 };
-
 /**
  * Builds optional generation parameters for OpenAI-compatible chat requests.
  * Invalid or missing settings use the application defaults.
@@ -341,6 +339,10 @@ const ZHONGKEYU_CLAUDE_MAX_TOKENS = { high: 32768, xhigh: 65536, max: 65536 };
  * plus reasoning_effort for explicit low/medium/high levels, and no
  * reasoning field at the neutral default (some backends reject it).
  *
+ * `max_tokens` is sent only when a budget is known: the configured
+ * `config.maxTokens`, or a profile's built-in budget for models that count
+ * thinking towards the output limit. Otherwise the provider default applies.
+ *
  * @param {object} config - Backend configuration (provider, model, thinkingLevel, temperature)
  * @returns {object} Generation fields to merge into the request body
  * @private
@@ -349,9 +351,8 @@ function buildGenerationParams(config) {
   const profile = getModelCapabilities(config.provider, config.model);
   const level = resolveThinkingLevel(profile, config.thinkingLevel);
   const params = { ...buildThinkingRequest(profile, level) };
-  if (profile.id === 'zhongkeyu-claude-opus-5-5') {
-    params.max_tokens = ZHONGKEYU_CLAUDE_MAX_TOKENS[level] ?? 16384;
-  }
+  const maxTokens = chatOutputTokens(profile, level, config.maxTokens);
+  if (maxTokens) params.max_tokens = maxTokens;
   if (isTemperatureSupported(profile, level)) {
     params.temperature = Number.isFinite(config.temperature) && config.temperature >= 0 && config.temperature <= 2
       ? config.temperature
@@ -383,21 +384,99 @@ function _extractReasoning(message) {
   return '';
 }
 
+// Relays can under-report a reply that ran to the limit by a few tokens (the
+// final chunk is not always counted). Anything this close to the requested
+// budget counts as exhausted, not as an early stop worth another attempt.
+const NEARLY_EXHAUSTED_RATIO = 0.9;
+
 /**
- * Throws when a finished response was cut off by the model's token limit.
- * A length-truncated amendment or comment flowing into the diff pipeline
- * would be applied as if it were complete — refuse instead.
+ * Builds the error for a finished response that was cut off by an output
+ * token limit. A length-truncated amendment or comment flowing into the diff
+ * pipeline would be applied as if it were complete — refuse instead.
  *
- * @param {{finish_reason?: string}} [choice]
+ * Token usage, where the backend reports it, separates an exhausted budget
+ * from an early stop, and the two call for different remedies. Thinking that
+ * used up the budget needs a larger budget or a lower effort level, which is
+ * why "reduce the scope" alone is poor advice for a one-sentence edit. A
+ * reply that stopped short of the requested budget was capped by the
+ * provider or interrupted, which is worth one more attempt.
+ *
+ * @param {object} details
+ * @param {string} details.finishReason - Raw stop field, e.g. "finish_reason=length"
+ * @param {number} [details.maxTokens] - Budget sent as max_tokens, if any
+ * @param {number|null} [details.completionTokens] - Reported output tokens
+ * @param {number|null} [details.reasoningTokens] - Reported thinking tokens
+ * @param {boolean} [details.retryOnEarlyStop] - Re-request a reply that stopped short
+ * @returns {Error}
  * @private
  */
-function _assertNotLengthTruncated(choice) {
-  if (choice && choice.finish_reason === 'length') {
-    throw new Error(
-      'LLM output truncated (finish_reason=length): the response hit the model\'s ' +
-      'max token limit. Reduce the scope or selection and retry.'
-    );
+function _outputTruncatedError({
+  finishReason, maxTokens, completionTokens = null, reasoningTokens = null, retryOnEarlyStop = false,
+}) {
+  const used = Number.isFinite(completionTokens) ? completionTokens : null;
+  const thinking = Number.isFinite(reasoningTokens) && reasoningTokens > 0
+    ? ` (${reasoningTokens} of them thinking)`
+    : '';
+  const resize = 'Raise Max output tokens in Settings or choose a lower thinking level.';
+  const unset = 'Set Max output tokens in Settings, choose a lower thinking level, or reduce the scope and retry.';
+  let message;
+  let retryable = false;
+  if (used === null) {
+    message = maxTokens
+      ? `the response ended at an output token limit (max_tokens ${maxTokens}; the backend reported no token usage). `
+        + `Thinking and the answer share this budget. ${resize} Reduce the scope and retry.`
+      : `the response ended at the provider's default output limit (Claric sent no max_tokens and the backend `
+        + `reported no token usage). ${unset}`;
+  } else if (maxTokens && used >= maxTokens * NEARLY_EXHAUSTED_RATIO) {
+    message = `the response used all ${maxTokens} output tokens allowed by max_tokens${thinking}. `
+      + `Thinking and the answer share this budget. ${resize} Reduce the scope and retry.`;
+  } else if (maxTokens) {
+    message = `the backend stopped after ${used} output tokens${thinking}, short of the ${maxTokens} requested `
+      + `(max_tokens). The provider may cap output below the requested budget, or the generation was interrupted. `
+      + 'Retry; if it repeats, lower the thinking level.';
+    retryable = retryOnEarlyStop;
+  } else {
+    message = `the backend stopped after ${used} output tokens${thinking}; Claric sent no max_tokens, so the `
+      + `provider's default limit applied. ${unset}`;
   }
+  return Object.assign(new Error(`LLM output truncated (${finishReason}): ${message}`), {
+    outputTruncated: true, retryable, maxTokens, completionTokens: used,
+    ...(retryable ? { retryReason: 'output stopped short of its token budget' } : {}),
+  });
+}
+
+/**
+ * Throws when a finished chat-completion response was cut off by an output
+ * token limit (see _outputTruncatedError).
+ *
+ * @param {{finish_reason?: string}} [choice]
+ * @param {number} [maxTokens] - Budget the request sent as max_tokens
+ * @param {{completion_tokens?: number, completion_tokens_details?: {reasoning_tokens?: number}}} [usage]
+ * @private
+ */
+function _assertNotLengthTruncated(choice, maxTokens, usage) {
+  if (choice && choice.finish_reason === 'length') {
+    throw _outputTruncatedError({
+      finishReason: 'finish_reason=length', maxTokens,
+      completionTokens: usage?.completion_tokens,
+      reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens,
+      retryOnEarlyStop: true,
+    });
+  }
+}
+
+/**
+ * A reply the backend cut off short of the requested budget is re-requested
+ * once at most: the stop may be a transient drop, but if the provider caps
+ * output, repeating a full-length generation would only multiply the wait.
+ * Every other failure keeps the caller's retry budget.
+ *
+ * @returns {function((Error & {outputTruncated?: boolean})): boolean}
+ * @private
+ */
+function _truncationRetryPolicy() {
+  let truncationRetries = 0;
+  return (error) => error.outputTruncated !== true || truncationRetries++ < 1;
 }
 
 /**
@@ -539,6 +618,8 @@ export async function sendPrompt(config, promptText, log, signal, timeoutMs = 12
  *
  * Transient HTTP/network failures and timeouts are retried twice by default.
  * config.maxRetries overrides the additional-attempt budget (0 disables it).
+ * A reply the backend cut off short of its requested token budget is
+ * re-requested once (see _truncationRetryPolicy).
  *
  * @param {Object} config - { url, apiKey, model, thinkingLevel, temperature, maxRetries }
  * @param {Array<{role: string, content: string}>} messages - Chat messages
@@ -553,7 +634,7 @@ export async function sendPrompt(config, promptText, log, signal, timeoutMs = 12
 export async function sendMessages(config, messages, log, signal, timeoutMs = 120000) {
   const requestMessages = withRuntimeContext(messages);
   return withModelRetry(() => _sendMessagesAttempt(config, requestMessages, log, signal, timeoutMs), {
-    maxRetries: config.maxRetries, signal, log,
+    maxRetries: config.maxRetries, signal, log, canRetry: _truncationRetryPolicy(),
   });
 }
 
@@ -563,11 +644,12 @@ async function _sendMessagesAttempt(config, messages, log, signal, timeoutMs) {
   }
   const { url, headers } = buildRequestConfig(config);
 
+  const params = buildGenerationParams(config);
   const body = JSON.stringify({
     model: config.model,
     messages: messages,
     stream: false,
-    ...buildGenerationParams(config),
+    ...params,
   });
 
   // Create a local AbortController for timeout management
@@ -603,7 +685,7 @@ async function _sendMessagesAttempt(config, messages, log, signal, timeoutMs) {
 
     const data = await _modelTransport(() => response.json());
     const choice = data.choices?.[0];
-    _assertNotLengthTruncated(choice);
+    _assertNotLengthTruncated(choice, params.max_tokens, data.usage);
     const rawText = choice?.message?.content ?? '';
     return stripThinkTags(rawText, log);
   } catch (err) {
@@ -663,8 +745,9 @@ export async function sendMessagesStream(config, messages, handlers, log, signal
     onContent: (token) => { emitted = true; if (onContent) onContent(token); },
     onReasoning: (token) => { emitted = true; if (onReasoning) onReasoning(token); },
   };
+  const allowTruncationRetry = _truncationRetryPolicy();
   return withModelRetry(() => _sendMessagesStreamAttempt(config, requestMessages, guardedHandlers, log, signal, timeoutMs), {
-    maxRetries: config.maxRetries, signal, log, canRetry: () => !emitted,
+    maxRetries: config.maxRetries, signal, log, canRetry: (error) => !emitted && allowTruncationRetry(error),
   });
 }
 
@@ -682,11 +765,13 @@ async function _sendMessagesStreamAttempt(config, messages, handlers, log, signa
     onReasoning: (t) => { reasoning += t; if (onReasoning) onReasoning(t); },
   });
 
+  const params = buildGenerationParams(config);
+
   const body = JSON.stringify({
     model: config.model,
     messages: messages,
     stream: true,
-    ...buildGenerationParams(config),
+    ...params,
   });
 
   const localController = new AbortController();
@@ -736,7 +821,7 @@ async function _sendMessagesStreamAttempt(config, messages, handlers, log, signa
     // Non-SSE fallback: the backend ignored stream:true and sent plain JSON.
     if (!contentType.includes('text/event-stream') || !response.body || typeof response.body.getReader !== 'function') {
       const data = await _modelTransport(() => response.json());
-      _assertNotLengthTruncated(data.choices?.[0]);
+      _assertNotLengthTruncated(data.choices?.[0], params.max_tokens, data.usage);
       const message = data.choices?.[0]?.message ?? {};
       const reasoningText = _extractReasoning(message);
       if (reasoningText) {
@@ -755,6 +840,7 @@ async function _sendMessagesStreamAttempt(config, messages, handlers, log, signa
     let buffer = '';
     let doneReceived = false;
     let finishReason = null;
+    let usage = null;
     let malformedDataLines = 0;
 
     const handleDataLine = (line) => {
@@ -776,6 +862,9 @@ async function _sendMessagesStreamAttempt(config, messages, handlers, log, signa
         return;
       }
       if (json.error) throw _modelStreamError(json.error, 'LLM stream error');
+      // Usage arrives in a final, choice-less chunk and only when the
+      // backend chooses to send it; it diagnoses a truncated finish.
+      if (json.usage && typeof json.usage === 'object') usage = json.usage;
       const choice = json.choices?.[0];
       const delta = choice?.delta ?? choice?.message ?? {};
       if (choice?.finish_reason) finishReason = choice.finish_reason;
@@ -834,8 +923,8 @@ async function _sendMessagesStreamAttempt(config, messages, handlers, log, signa
     }
     // A stream that terminates cleanly but with finish_reason=length is
     // still truncated: the model hit its max token limit mid-amendment.
-    // Same refusal as the non-streaming paths, which the SSE path skipped.
-    _assertNotLengthTruncated({ finish_reason: finishReason });
+    // Same refusal as the non-streaming paths.
+    _assertNotLengthTruncated({ finish_reason: finishReason }, params.max_tokens, usage);
 
     demux.flush();
     return { content: stripThinkTags(full, log), reasoning: reasoning.trim() };
@@ -892,34 +981,21 @@ export async function sendPromptStream(config, promptText, handlers, log, signal
 // loop describes tools in the system prompt (tool-registry.js) instead of
 // using a body field, so plain text exchange is all the loop needs.
 
-/** Default completion budget; Anthropic requires max_tokens explicitly. */
-const ANTHROPIC_DEFAULT_MAX_TOKENS = 16384;
-/** Budget-era thinking reserves room for the answer on top of the budget. */
-const ANTHROPIC_ANSWER_TOKEN_FLOOR = 8192;
-/** xhigh/max effort needs headroom for long adaptive thinking (docs: 64k). */
-const ANTHROPIC_HIGH_EFFORT_MAX_TOKENS = 65536;
-
 /**
- * Picks max_tokens for an Anthropic request from the capability mapping:
- * thinking budgets must leave room for the visible answer, and the two
- * highest effort levels get the documented 64k headroom.
+ * The max_tokens an Anthropic request carries: a configured output budget
+ * (config.maxTokens), otherwise the budget implied by the thinking mapping
+ * (anthropicOutputTokens, which is never absent, so the required field is
+ * always set).
  *
- * @param {object} thinkingRequest - Output of buildThinkingRequest
+ * @param {object} config - Backend configuration
  * @returns {number}
  * @private
  */
-function _anthropicMaxTokens(thinkingRequest) {
-  const budget = thinkingRequest && thinkingRequest.thinking
-    ? thinkingRequest.thinking.budget_tokens
-    : undefined;
-  if (Number.isFinite(budget)) {
-    return Math.max(ANTHROPIC_DEFAULT_MAX_TOKENS, budget + ANTHROPIC_ANSWER_TOKEN_FLOOR);
-  }
-  const effort = thinkingRequest && thinkingRequest.output_config
-    ? thinkingRequest.output_config.effort
-    : undefined;
-  if (effort === 'xhigh' || effort === 'max') return ANTHROPIC_HIGH_EFFORT_MAX_TOKENS;
-  return ANTHROPIC_DEFAULT_MAX_TOKENS;
+function _anthropicRequestMaxTokens(config) {
+  const profile = getModelCapabilities(config.provider, config.model);
+  const level = resolveThinkingLevel(profile, config.thinkingLevel);
+  return chatOutputTokens(profile, level, config.maxTokens)
+    ?? anthropicOutputTokens(buildThinkingRequest(profile, level));
 }
 
 /**
@@ -993,7 +1069,7 @@ function _buildAnthropicBody(config, messages, stream) {
 
   const body = {
     model: config.model,
-    max_tokens: _anthropicMaxTokens(thinkingRequest),
+    max_tokens: _anthropicRequestMaxTokens(config),
     messages: outMessages,
     stream,
     ...thinkingRequest,
@@ -1029,16 +1105,18 @@ function _anthropicExtract(data) {
 /**
  * Anthropic's truncation signal is stop_reason 'max_tokens' (the
  * finish_reason 'length' equivalent): refuse half output the same way.
+ * The Messages API reports it only once the budget is used up, so unlike a
+ * relay's finish_reason=length it is never worth another attempt.
  *
- * @param {{stop_reason?: string}} [data]
+ * @param {{stop_reason?: string, usage?: {output_tokens?: number}}} [data]
+ * @param {number} [maxTokens] - Budget the request sent as max_tokens
  * @private
  */
-function _assertAnthropicNotTruncated(data) {
+function _assertAnthropicNotTruncated(data, maxTokens) {
   if (data && data.stop_reason === 'max_tokens') {
-    throw new Error(
-      'LLM output truncated (stop_reason=max_tokens): the response hit the ' +
-      'token limit. Reduce the scope or selection and retry.'
-    );
+    throw _outputTruncatedError({
+      finishReason: 'stop_reason=max_tokens', maxTokens, completionTokens: data.usage?.output_tokens,
+    });
   }
 }
 
@@ -1083,7 +1161,7 @@ async function _anthropicSend(config, messages, log, signal, timeoutMs) {
     }
 
     const data = await _modelTransport(() => response.json());
-    _assertAnthropicNotTruncated(data);
+    _assertAnthropicNotTruncated(data, _anthropicRequestMaxTokens(config));
     return stripThinkTags(_anthropicExtract(data).text, log);
   } catch (err) {
     if (timedOut && err.name === 'AbortError') {
@@ -1166,7 +1244,7 @@ async function _anthropicSendMessagesStream(config, messages, handlers, log, sig
     // Non-SSE fallback: a relay answered with a plain JSON message object.
     if (!contentType.includes('text/event-stream') || !response.body || typeof response.body.getReader !== 'function') {
       const data = await _modelTransport(() => response.json());
-      _assertAnthropicNotTruncated(data);
+      _assertAnthropicNotTruncated(data, _anthropicRequestMaxTokens(config));
       const extracted = _anthropicExtract(data);
       if (extracted.reasoning) {
         reasoning += extracted.reasoning;
@@ -1182,6 +1260,7 @@ async function _anthropicSendMessagesStream(config, messages, handlers, log, sig
     let buffer = '';
     let doneReceived = false;
     let stopReason = null;
+    let outputTokens = null;
     let malformedDataLines = 0;
 
     const handleDataLine = (line) => {
@@ -1211,6 +1290,8 @@ async function _anthropicSendMessagesStream(config, messages, handlers, log, sig
       }
       case 'message_delta':
         if (json.delta && json.delta.stop_reason) stopReason = json.delta.stop_reason;
+        // The final count rides along with the stop reason.
+        if (Number.isFinite(json.usage?.output_tokens)) outputTokens = json.usage.output_tokens;
         break;
       case 'message_stop':
         doneReceived = true;
@@ -1258,7 +1339,8 @@ async function _anthropicSendMessagesStream(config, messages, handlers, log, sig
         (malformedDataLines > 0 ? ` (${malformedDataLines} malformed data line(s) were skipped.)` : '')
       ), { retryable: true });
     }
-    _assertAnthropicNotTruncated({ stop_reason: stopReason });
+    _assertAnthropicNotTruncated(
+      { stop_reason: stopReason, usage: { output_tokens: outputTokens } }, _anthropicRequestMaxTokens(config));
 
     demux.flush();
     return { content: stripThinkTags(full, log), reasoning: reasoning.trim() };

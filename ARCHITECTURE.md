@@ -862,6 +862,7 @@ All user settings persist in `localStorage` under the `wordAI.config` key:
 - `providers.{id}.apiPath` — OpenAI API prefix (`/v1`, or `/api/paas/v4` for GLM)
 - `providers.{id}.thinkingLevel` — canonical level (`default`, `off`, `on`, `adaptive`, `always`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), interpreted per model by `model-capabilities.js`
 - `providers.{id}.temperature` — 0–2 (clamped to 0–1 for Claude; omitted where the model rejects it)
+- `providers.{id}.maxTokens` — optional per-reply output budget, sent as `max_tokens` (256–1,000,000, rounded and clamped; absent unless set). It overrides the per-level budget a capability profile carries in `outputTokens` and the Anthropic default; otherwise no `max_tokens` is sent and the provider default applies.
 
 Older `backends.{...}` entries (v0.3.x) migrate into `providers` on load.
 - `docExtraction.richness` — `'plain'` | `'headings'` | `'structured'`
