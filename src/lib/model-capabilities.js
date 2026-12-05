@@ -199,6 +199,27 @@ const TEMPERATURE_UNSUPPORTED_HINT = 'Temperature is not supported by this model
 const THINKING_TEMPERATURE_HINT = 'Temperature is unavailable while thinking is enabled.';
 
 /**
+ * Bounds for the optional per-configuration output budget (`max_tokens`).
+ * Below the floor a reply is cut off by construction; the ceiling only
+ * catches typos, because each backend enforces its own model limit.
+ */
+export const MIN_OUTPUT_TOKENS = 256;
+export const MAX_OUTPUT_TOKENS = 1_000_000;
+
+/**
+ * Normalizes an optional output budget. Empty and non-finite values mean
+ * "not set", so the model's built-in budget or the provider default applies;
+ * finite values are rounded and clamped into range.
+ *
+ * @param {unknown} value
+ * @returns {number|undefined}
+ */
+export function normalizeMaxOutputTokens(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+    return Math.min(Math.max(Math.round(value), MIN_OUTPUT_TOKENS), MAX_OUTPUT_TOKENS);
+}
+
+/**
  * Builds one immutable capability profile.
  *
  * @param {object} profile
@@ -211,6 +232,9 @@ const THINKING_TEMPERATURE_HINT = 'Temperature is unavailable while thinking is 
  * @param {Object<string, boolean>} [profile.temperatureByLevel]
  * @param {Object<string, string>} [profile.aliases]
  * @param {string} [profile.hint]
+ * @param {Object<string, number>} [profile.outputTokens] - Built-in per-reply output
+ *   budget (`max_tokens`) by resolved thinking level; absent when the provider
+ *   default should apply
  */
 function makeProfile({
     id,
@@ -222,6 +246,7 @@ function makeProfile({
     temperatureByLevel,
     aliases = {},
     hint,
+    outputTokens,
 }) {
     return Object.freeze({
         id,
@@ -237,6 +262,7 @@ function makeProfile({
             : undefined,
         aliases: Object.freeze({ ...aliases }),
         hint: hint || '',
+        outputTokens: outputTokens ? Object.freeze({ ...outputTokens }) : undefined,
     });
 }
 
@@ -441,6 +467,12 @@ const OPENAI_LEGACY_PROFILE = makeProfile({
     hint: 'This OpenAI model has no reasoning dial; only Temperature applies.',
 });
 
+// Opus 5.5 counts adaptive thinking and visible text towards the same limit.
+// A budget is sent explicitly so the gateway's default does not cap both.
+const ADAPTIVE_EFFORT_OUTPUT_TOKENS = Object.freeze({
+    default: 16384, low: 16384, medium: 16384, high: 32768, xhigh: 65536, max: 65536,
+});
+
 // New API translates Chat Completions reasoning_effort into Claude effort.
 const ZHONGKEYU_CLAUDE_OPUS_55_PROFILE = makeProfile({
     id: 'zhongkeyu-claude-opus-5-5',
@@ -450,6 +482,7 @@ const ZHONGKEYU_CLAUDE_OPUS_55_PROFILE = makeProfile({
     temperatureSupported: false,
     temperatureHint: TEMPERATURE_UNSUPPORTED_HINT,
     hint: 'Claude Opus 5.5 always uses adaptive thinking. Choose an effort level from Low to Max.',
+    outputTokens: ADAPTIVE_EFFORT_OUTPUT_TOKENS,
 });
 
 // Claude effort era (4.6+): output_config.effort controls the whole token
@@ -805,6 +838,52 @@ export function buildThinkingRequest(capabilities, value) {
     default:
         return {};
     }
+}
+
+/**
+ * Returns the `max_tokens` a chat-completions request carries for a
+ * profile/level: an explicit per-configuration budget wins, then the
+ * profile's built-in table, then nothing (the provider default applies).
+ *
+ * @param {object} capabilities - Result from getModelCapabilities
+ * @param {string} thinkingLevel - Level resolved by resolveThinkingLevel
+ * @param {unknown} [maxTokens] - Optional configured override
+ * @returns {number|undefined}
+ */
+export function chatOutputTokens(capabilities, thinkingLevel, maxTokens) {
+    const override = normalizeMaxOutputTokens(maxTokens);
+    if (override) return override;
+    const table = capabilities?.outputTokens;
+    return table ? table[thinkingLevel] : undefined;
+}
+
+/** Default completion budget; Anthropic requires max_tokens explicitly. */
+const ANTHROPIC_DEFAULT_MAX_TOKENS = 16384;
+/** Budget-era thinking reserves room for the answer on top of the budget. */
+const ANTHROPIC_ANSWER_TOKEN_FLOOR = 8192;
+/** xhigh/max effort needs headroom for long adaptive thinking (docs: 64k). */
+const ANTHROPIC_HIGH_EFFORT_MAX_TOKENS = 65536;
+
+/**
+ * Picks max_tokens for an Anthropic request from the capability mapping:
+ * thinking budgets must leave room for the visible answer, and the two
+ * highest effort levels get the documented 64k headroom.
+ *
+ * @param {object} thinkingRequest - Output of buildThinkingRequest
+ * @returns {number}
+ */
+export function anthropicOutputTokens(thinkingRequest) {
+    const budget = thinkingRequest && thinkingRequest.thinking
+        ? thinkingRequest.thinking.budget_tokens
+        : undefined;
+    if (Number.isFinite(budget)) {
+        return Math.max(ANTHROPIC_DEFAULT_MAX_TOKENS, budget + ANTHROPIC_ANSWER_TOKEN_FLOOR);
+    }
+    const effort = thinkingRequest && thinkingRequest.output_config
+        ? thinkingRequest.output_config.effort
+        : undefined;
+    if (effort === 'xhigh' || effort === 'max') return ANTHROPIC_HIGH_EFFORT_MAX_TOKENS;
+    return ANTHROPIC_DEFAULT_MAX_TOKENS;
 }
 
 /**

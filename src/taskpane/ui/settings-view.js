@@ -27,6 +27,10 @@ import {
     isTemperatureSupported,
     getThinkingHint,
     getTemperatureHint,
+    buildThinkingRequest,
+    chatOutputTokens,
+    anthropicOutputTokens,
+    normalizeMaxOutputTokens,
 } from '../../lib/model-capabilities.js';
 import {
     cachedModels,
@@ -249,6 +253,14 @@ export function initSettings({ onConfigChanged, documentWriting, bindOpenButton 
         saveSettings();
     });
     document.getElementById('temperatureInput').addEventListener('change', saveSettings);
+    const maxOutputTokensInput = document.getElementById('maxOutputTokensInput');
+    maxOutputTokensInput?.addEventListener('change', () => {
+        saveSettings();
+        // Show the stored value: an out-of-range entry is clamped and an
+        // empty or invalid one means "not set".
+        const maxTokens = getActiveBackendConfig(appState).maxTokens;
+        maxOutputTokensInput.value = maxTokens ? String(maxTokens) : '';
+    });
     document.getElementById('docRichnessSelect').addEventListener('change', saveSettings);
     document.getElementById('trackedChangesExtraction').addEventListener('change', saveSettings);
     document.getElementById('commentGranularity').addEventListener('change', saveSettings);
@@ -427,6 +439,10 @@ function syncChatFormToProvider(provider = _chatFormProvider || appState.config.
     config.providers[backend].temperature = Number.isFinite(temperatureValue) && temperatureValue >= 0 && temperatureValue <= 2
         ? temperatureValue
         : 1;
+    const maxOutputTokens = document.getElementById('maxOutputTokensInput');
+    if (maxOutputTokens) {
+        config.providers[backend].maxTokens = normalizeMaxOutputTokens(maxOutputTokens.valueAsNumber);
+    }
     syncProfileName(entry, 'chat');
 }
 
@@ -776,6 +792,8 @@ export function updateUIFromConfig() {
     modelSelect.value = backendConfig.model || '';
     modelSelect.placeholder = backendConfig.model || 'Type a model name or refresh the list';
     document.getElementById('temperatureInput').value = String(Number.isFinite(backendConfig.temperature) ? backendConfig.temperature : 1);
+    const maxOutputTokens = document.getElementById('maxOutputTokensInput');
+    if (maxOutputTokens) maxOutputTokens.value = backendConfig.maxTokens ? String(backendConfig.maxTokens) : '';
     // Restore this provider's cached suggestions, then rebuild the
     // capability-aware thinking options before selecting the saved level.
     _availableModels = cachedModels('chat', config.backend, config.providers[config.backend]);
@@ -845,6 +863,31 @@ function updateGenerationControls(modelOverride, preferredLevel) {
     if (temperatureHint) {
         temperatureHint.textContent = getTemperatureHint(profile, level);
     }
+
+    const outputTokensHintText = document.getElementById('maxOutputTokensHint');
+    if (outputTokensHintText) {
+        outputTokensHintText.textContent = outputTokensHint(config.backend, profile, level);
+    }
+}
+
+/**
+ * Help text for Max output tokens: the field is the per-reply output limit
+ * (not the context window), and it names the budget that applies when the
+ * field is left empty.
+ *
+ * @param {string} backend - Provider id
+ * @param {object} profile - Result from getModelCapabilities
+ * @param {string} level - Resolved thinking level
+ */
+function outputTokensHint(backend, profile, level) {
+    const builtIn = getProviderPreset(backend)?.apiFormat === 'anthropic'
+        ? anthropicOutputTokens(buildThinkingRequest(profile, level))
+        : chatOutputTokens(profile, level);
+    const base = 'Optional cap on one response, sent as max_tokens. This is the output limit, not the context '
+        + 'window, and reasoning models count thinking toward it.';
+    if (!builtIn) return `${base} Leave empty for the provider's default limit.`;
+    const label = profile.options.find((option) => option.value === level)?.label || level;
+    return `${base} Leave empty for the built-in budget: ${builtIn} tokens at ${label}.`;
 }
 
 /**

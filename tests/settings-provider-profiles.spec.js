@@ -74,6 +74,41 @@ test('two keys on one chat provider retain independent settings, catalogs and re
     expect(testConnection.mock.calls.at(-1)[0]).not.toHaveProperty('profiles');
 });
 
+test('max output tokens is saved per configuration and names the budget it replaces', () => {
+    change('backendSelect', 'zhongkeyu');
+    type('modelSelect', 'claude-opus-5-5');
+    change('thinkingLevelSelect', 'high');
+    expect(el('maxOutputTokensHint').textContent)
+        .toContain('Leave empty for the built-in budget: 32768 tokens at High.');
+    change('maxOutputTokensInput', '65536');
+    expect(getActiveBackendConfig()).toMatchObject({ model: 'claude-opus-5-5', thinkingLevel: 'high', maxTokens: 65536 });
+    expect(JSON.parse(localStorage.getItem('wordAI.config')).providers.zhongkeyu.maxTokens).toBe(65536);
+
+    // A new configuration inherits the budget and can drop its own.
+    el('chatProfileAddBtn').click();
+    expect(el('maxOutputTokensInput').value).toBe('65536');
+    change('maxOutputTokensInput', '');
+    expect(getActiveBackendConfig().maxTokens).toBeUndefined();
+    change('chatProfileSelect', 'default');
+    expect(el('maxOutputTokensInput').value).toBe('65536');
+
+    // Out-of-range values are clamped rather than sent as typed.
+    change('maxOutputTokensInput', '100');
+    expect(el('maxOutputTokensInput').value).toBe('256');
+    appState.config = normalizeConfig(defaultConfig(), JSON.parse(localStorage.getItem('wordAI.config')));
+    updateUIFromConfig();
+    expect(getActiveBackendConfig().maxTokens).toBe(256);
+    expect(el('maxOutputTokensInput').value).toBe('256');
+
+    // A model without a built-in budget falls back to the provider default.
+    change('backendSelect', 'ollama');
+    expect(el('maxOutputTokensInput').value).toBe('');
+    expect(el('maxOutputTokensHint').textContent).toContain("Leave empty for the provider's default limit.");
+    change('backendSelect', 'zhongkeyu');
+    expect(el('maxOutputTokensInput').value).toBe('256');
+    expect(el('maxOutputTokensHint').textContent).toContain('built-in budget: 32768 tokens at High.');
+});
+
 test('immediate provider switching and pending debounced saves preserve the old form', async () => {
     change('backendSelect', 'deepseek');
     type('apiKey', 'last-keystroke');

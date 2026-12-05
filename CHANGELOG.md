@@ -18,6 +18,10 @@ that drive the GHCR image publish in CI.
   you read earlier messages; a button returns to the newest output.
 - **Esc stops a running turn** from the chat (the Stop button says so).
 - The work log shows live elapsed time ("Working… 12s").
+- **Max output tokens** (Settings → General → Thinking and temperature) sets
+  the `max_tokens` sent for a configuration. Leave it empty to use the
+  model's built-in budget or the provider default. The Chat history budget
+  help text now states that it is the input side only.
 
 ### Changed
 
@@ -25,6 +29,15 @@ that drive the GHCR image publish in CI.
   taskpane reload; ↑/↓ prompt recall also survives reloads.
 - Production CSS is compacted (comments and whitespace only), so the
   taskpane bundle is smaller than before these features were added.
+
+### Fixed
+
+- A reply cut off by an output token limit (`finish_reason=length`) now
+  reports the budget Claric requested and the tokens the backend used,
+  including the thinking share. Before, every case claimed the model's limit
+  was reached and advised a smaller selection, which was wrong when thinking
+  used up the budget or when a gateway stopped the reply early. A reply that
+  stopped short of the requested budget is re-requested once.
 
 ## [1.1.0] — 2026-11-21
 

@@ -331,6 +331,41 @@ describe('autoApplyChanges normalization', () => {
     });
 });
 
+describe('provider maxTokens normalization', () => {
+    test('keeps a saved output budget on the active request config and drops unusable values', () => {
+        const { normalizeConfig, defaultConfig, getActiveBackendConfig } = require('../src/taskpane/app-state.js');
+        const saved = (maxTokens) => getActiveBackendConfig({ config: normalizeConfig(defaultConfig(), {
+            backend: 'zhongkeyu', providers: { zhongkeyu: { maxTokens } },
+        }) }).maxTokens;
+        expect(saved(65536)).toBe(65536);
+        expect(saved(3000.4)).toBe(3000);
+        expect(saved(5_000_000)).toBe(1_000_000);
+        for (const invalid of ['65536', 0, -1, Number.NaN, null, undefined]) {
+            expect(saved(invalid)).toBeUndefined();
+        }
+        // An absent budget is not persisted, so older storage stays readable.
+        expect(JSON.stringify(normalizeConfig(defaultConfig(), {}))).not.toContain('maxTokens');
+    });
+
+    test('each saved configuration keeps its own output budget', () => {
+        const { normalizeConfig, defaultConfig, getActiveBackendConfig } = require('../src/taskpane/app-state.js');
+        const {
+            addProviderProfile, selectProviderProfile, syncActiveProviderProfile,
+        } = require('../src/lib/provider-profile-actions.js');
+        const config = normalizeConfig(defaultConfig(), {
+            backend: 'zhongkeyu', providers: { zhongkeyu: { maxTokens: 65536, model: 'claude-opus-5-5' } },
+        });
+        const entry = config.providers.zhongkeyu;
+        addProviderProfile(entry);
+        entry.maxTokens = 16000;
+        syncActiveProviderProfile(entry);
+        const restored = normalizeConfig(defaultConfig(), JSON.parse(JSON.stringify(config)));
+        expect(getActiveBackendConfig({ config: restored }).maxTokens).toBe(16000);
+        selectProviderProfile(restored.providers.zhongkeyu, 'default');
+        expect(getActiveBackendConfig({ config: restored }).maxTokens).toBe(65536);
+    });
+});
+
 describe('contextBudgetTokens normalization', () => {
     test('defaults to 128000 and keeps valid saved values', () => {
         const { normalizeConfig, defaultConfig } = require('../src/taskpane/app-state.js');

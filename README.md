@@ -445,8 +445,13 @@ custom slash commands.
 See the [model list and data-flow notes](#models-privacy--safety). Most chat
 presets use an OpenAI-compatible API; Claude uses Anthropic's Messages API.
 Model suggestions can be refreshed, and endpoints and model names can be
-edited. Thinking and temperature controls vary by model capability. Preset
-availability does not establish live provider compatibility; test your setup.
+edited. Thinking and temperature controls vary by model capability. An
+optional **Max output tokens** field caps a single reply (`max_tokens`); it
+is the output limit, not the context window, and reasoning models count
+thinking toward it. Leave it empty to use the model's built-in budget or the
+provider default, and raise it when a reply is reported as truncated.
+Preset availability does not establish live provider compatibility; test
+your setup.
 
 ### Settings & UX
 

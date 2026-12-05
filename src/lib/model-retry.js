@@ -34,7 +34,7 @@ function waitForRetry(delayMs, signal) {
  * @param {number} [options.maxRetries=2] - Additional attempts, bounded to 0..5
  * @param {AbortSignal} [options.signal]
  * @param {function} [options.log]
- * @param {function(): boolean} [options.canRetry]
+ * @param {function(Error): boolean} [options.canRetry]
  * @returns {Promise<any>}
  */
 export async function withModelRetry(operation, { maxRetries, signal, log, canRetry = () => true } = {}) {
@@ -52,11 +52,12 @@ export async function withModelRetry(operation, { maxRetries, signal, log, canRe
       const transient = error.name !== 'AbortError' && (
         TRANSIENT_HTTP_STATUSES.has(error.status) || error.name === 'TimeoutError' || error.retryable === true
       );
-      if (!transient || attempt >= retries || !canRetry() || error.retryAfterMs > MAX_RETRY_WAIT_MS) throw error;
+      if (!transient || attempt >= retries || !canRetry(error) || error.retryAfterMs > MAX_RETRY_WAIT_MS) throw error;
       const backoffMs = Math.min(30000, 1000 * (2 ** attempt) * (1 + Math.random() * 0.25));
       const delayMs = Math.max(backoffMs, error.retryAfterMs || 0);
       // Do not repeat provider-controlled response bodies or credentials in retry logs.
-      const reason = error.status ? `HTTP ${error.status}` : error.name === 'TimeoutError' ? 'timeout' : 'connection interrupted';
+      const reason = error.status ? `HTTP ${error.status}` : error.name === 'TimeoutError' ? 'timeout'
+        : error.retryReason || 'connection interrupted';
       if (typeof log === 'function') {
         log(`LLM request failed (${reason}); retrying (${attempt + 1}/${retries}) in ${(delayMs / 1000).toFixed(1)}s.`, 'warning');
       }
