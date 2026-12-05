@@ -321,6 +321,8 @@ export async function processChunksParallel(chunks, options) {
         );
       }
 
+      const sourceTexts = chunk.paragraphs.map((p) => p.text || '');
+      const sourceText = sourceTexts.join('\n');
       const protectedText = protectChunkText?.(chunk, { frameParagraphs: true });
       // Compose messages for this chunk
       let messages = withConversationHistory(_composeChunkMessages(
@@ -416,7 +418,7 @@ export async function processChunksParallel(chunks, options) {
         // (and after cleanup) keeps a copied marker inert at every protocol
         // boundary while still returning the user's original visible text.
         if (amendment) {
-          amendment = stripMarkdown(amendment, log);
+          amendment = stripMarkdown(amendment, log, sourceText);
           amendment = stripChunkDelimiters(amendment, log);
           amendment = restoreProtocolMarkers(amendment);
         }
@@ -474,7 +476,7 @@ export async function processChunksParallel(chunks, options) {
         // change for this chunk" instead. Any comment in a merged reply stays.
         guard = null;
         if (amendment && classifyChunkReply) {
-          const verdict = classifyChunkReply(chunk.paragraphs.map((p) => p.text || ''), amendment, { instruction: instructionText });
+          const verdict = classifyChunkReply(sourceTexts, amendment, { instruction: instructionText });
           if (verdict.metaReply) {
             log(`Chunk ${chunk.id}: model replied with an explanation instead of document text; chunk left unchanged (${verdict.reason})`, 'warning');
             guard = { metaReply: true, reason: verdict.reason };
@@ -483,7 +485,7 @@ export async function processChunksParallel(chunks, options) {
         }
 
         const check = restorationError ? { valid: false, issues: [restorationError] }
-          : amendment && checkChunkAmendment ? checkChunkAmendment(chunk, amendment, { preserveNbsp }) : null;
+          : amendment && checkChunkAmendment ? checkChunkAmendment(chunk, amendment, { preserveNbsp, instruction: instructionText }) : null;
         if (!check) break;
         // A semantic check gets the same single repair opportunity as a
         // structural issue. The second draft can retain an intentional repeat.

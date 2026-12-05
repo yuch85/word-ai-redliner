@@ -12,7 +12,8 @@
  *     answered with an apology ("The Abstract was not included in the text
  *     provided ..."). The reply is long enough to pass the truncation guard, so
  *     it was aligned as "delete every paragraph, insert one paragraph of chat".
- *     {@link classifyChunkReply} detects such replies.
+ *     {@link classifyChunkReply} detects such replies. {@link checkChunkAmendment}
+ *     also checks for editorial commentary mixed with otherwise valid prose.
  *
  *  2. No scope control. "Rewrite only X, change nothing else" still rewrites
  *     whatever else the model feels like touching in every other chunk.
@@ -98,6 +99,17 @@ const META_PATTERNS = [
   /请(?:提供|补充|告知|说明)/,
 ];
 
+// Stronger cues for mixed replies. General phrases such as "was not included"
+// also occur in ordinary prose, so they only count here under an editorial label.
+const EDITORIAL_ASIDE_PATTERNS = [
+  /^={2,}\s*COMMENT\s*={2,}(?:\s|$)/i,
+  /\b(?:text|section|passage|excerpt|chunk|paragraph|selection) you (?:gave|sent|provided|supplied)(?: me)? (?:to (?:edit|amend|revise|rewrite)|for (?:editing|amendment|revision))\b/i,
+  /\b(?:issue|error|problem|change|correction) you (?:identified|flagged|pointed out|asked (?:me )?(?:to|for))\b.*\bthis (?:passage|chunk|selection)\b/i,
+  /\b(?:nothing in|no changes? (?:were|are) needed in) (?:this|the) (?:passage|chunk|selection)(?: above| provided)\b/i,
+  /(?:你|您)(?:给我|提供给我|发给我)(?:修改|编辑|修订)的(?:段落|文本|内容|片段)|(?:你|您)(?:指出|提到)的(?:编号|标题|章节)(?:错误|问题)/,
+];
+const EDITORIAL_LABEL = /^(?:note|editor(?:ial)?(?:'s)? note|comment|说明|备注|编辑说明)\s*[:：]/i;
+
 /**
  * Minimum share of the chunk's paragraphs that must still be recognisable in
  * a reply for the reply to count as an edit of that chunk. A genuine
@@ -118,8 +130,8 @@ const MIN_CARRIED_FRACTION = 0.5;
  *
  * Lines the user's own instruction quotes are never counted as chat, so
  * "replace this section with: The text provided is withdrawn" still works.
- * An edit that keeps the chunk but adds a note is NOT dropped: the chunk is
- * recognisable, and the user sees the stray paragraph in the proposal diff.
+ * Mixed replies are handled by the repair check so genuine edits in the
+ * same chunk can be recovered.
  *
  * @param {string[]} origTexts - Original paragraph texts of the chunk
  * @param {string} replyText - The model's (cleaned) reply
@@ -208,14 +220,25 @@ export function amendedLines(text) {
   return lines;
 }
 
-/** Check the same paragraph constraints used by the writer before staging a preview. */
-export function checkChunkAmendment(chunk, amendment, { preserveNbsp = false } = {}) {
+/** Check the draft for editorial asides and the writer's paragraph constraints. */
+export function checkChunkAmendment(chunk, amendment, { preserveNbsp = false, instruction = '' } = {}) {
   const paragraphs = (chunk.paragraphs || []).filter((p) => String(p.text || '').trim());
   const original = paragraphs.map((p) => String(p.text));
   let amended;
   try { amended = amendmentParagraphTexts(original, amendment); }
   catch (error) { return { valid: false, issues: [error.message] }; }
   const issues = [];
+  const sourceLines = new Set(original.flatMap(_lines).map(_squash));
+  const instructionText = _squash(instruction);
+  const hasEditorialAside = amended.flatMap(_lines).some((line) => {
+    const normalized = _squash(line);
+    if (sourceLines.has(normalized) || instructionText.includes(normalized)) return false;
+    return EDITORIAL_ASIDE_PATTERNS.some((pattern) => pattern.test(line))
+      || (EDITORIAL_LABEL.test(line) && META_PATTERNS.some((pattern) => pattern.test(line)));
+  });
+  if (hasEditorialAside) {
+    issues.push('The amendment includes an editorial explanation addressed to the requester. Remove the explanation and any separators accompanying it. Keep the source prose and any requested edits.');
+  }
   const beforeChars = original.reduce((count, text) => count + text.length, 0);
   const afterChars = amended.reduce((count, text) => count + text.length, 0);
   if (beforeChars && afterChars < beforeChars * 0.3) {
