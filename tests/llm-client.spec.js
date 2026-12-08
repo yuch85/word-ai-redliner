@@ -1419,3 +1419,72 @@ describe('Anthropic transport (claude provider)', () => {
     expect(init.headers.Authorization).toBeUndefined();
   });
 });
+
+describe('Gemini (Google AI Studio) OpenAI-compatible transport', () => {
+  const GEMINI = {
+    provider: 'gemini',
+    url: 'https://generativelanguage.googleapis.com',
+    apiPath: '/v1beta/openai',
+    apiKey: 'AQ.AbTestAuthKey123',
+    model: 'gemini-3.8-flash',
+    maxRetries: 0,
+  };
+
+  beforeEach(() => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'Hello from Gemini' } }] }),
+    });
+  });
+
+  test('routes to /v1beta/openai/chat/completions with Bearer AQ. auth key', async () => {
+    const reply = await sendMessages(
+      { ...GEMINI, thinkingLevel: 'high', temperature: 0.7 },
+      [{ role: 'user', content: 'Hi' }]
+    );
+    expect(reply).toBe('Hello from Gemini');
+    const [url, init] = global.fetch.mock.calls[0];
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+    expect(init.headers.Authorization).toBe('Bearer AQ.AbTestAuthKey123');
+    const body = JSON.parse(init.body);
+    expect(body.model).toBe('gemini-3.8-flash');
+    expect(body.reasoning_effort).toBe('high');
+    expect(body.temperature).toBe(0.7);
+  });
+
+  test('unwraps Google AI Studio array error envelopes cleanly', async () => {
+    global.fetch.mockResolvedValue({
+      ok: false,
+      status: 400,
+      statusText: '',
+      text: async () => JSON.stringify([{
+        error: { code: 400, message: 'Invalid Auth key.', status: 'INVALID_ARGUMENT' },
+      }]),
+    });
+    await expect(sendMessages(GEMINI, [{ role: 'user', content: 'Hi' }]))
+      .rejects.toThrow('HTTP 400: Invalid Auth key. [INVALID_ARGUMENT]');
+  });
+
+  test('testConnection strips Google models/ prefix from /v1beta/openai/models', async () => {
+    global.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        object: 'list',
+        data: [
+          { id: 'models/gemini-3.8-flash', owned_by: 'google' },
+          { id: 'gemini-4-hydrogen', owned_by: 'google' },
+          { id: 'models/custom-non-google', owned_by: 'other' },
+        ],
+      }),
+    });
+    const result = await testConnection(GEMINI);
+    expect(result.models).toEqual([
+      { id: 'gemini-3.8-flash' },
+      { id: 'gemini-4-hydrogen' },
+      { id: 'models/custom-non-google' },
+    ]);
+    const [url, init] = global.fetch.mock.calls[0];
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/openai/models');
+    expect(init.headers.Authorization).toBe('Bearer AQ.AbTestAuthKey123');
+  });
+});

@@ -22,6 +22,8 @@
  *   OPENAI_PROXY_TARGET   - upstream OpenAI API origin (https://api.openai.com)
  *   CLAUDE_PROXY_PATH     - proxy path for Claude/Anthropic (default empty = disabled; set to e.g. /claude to enable)
  *   CLAUDE_PROXY_TARGET   - upstream Anthropic API origin (https://api.anthropic.com)
+ *   GEMINI_PROXY_PATH     - proxy path for Google AI Studio / Gemini (default empty = disabled; set to e.g. /gemini to enable)
+ *   GEMINI_PROXY_TARGET   - upstream Gemini API origin (https://generativelanguage.googleapis.com)
  *   DEEPSEEK_PROXY_PATH   - proxy path for DeepSeek (default empty = disabled; set to e.g. /deepseek to enable)
  *   DEEPSEEK_PROXY_TARGET - upstream DeepSeek API origin (https://api.deepseek.com)
  *   GLM_PROXY_PATH        - proxy path for Zhipu GLM (default empty = disabled; set to e.g. /glm to enable)
@@ -120,6 +122,8 @@ function getEnv() {
     OPENAI_PROXY_TARGET: process.env.OPENAI_PROXY_TARGET || 'https://api.openai.com',
     CLAUDE_PROXY_PATH: process.env.CLAUDE_PROXY_PATH || '',
     CLAUDE_PROXY_TARGET: process.env.CLAUDE_PROXY_TARGET || 'https://api.anthropic.com',
+    GEMINI_PROXY_PATH: process.env.GEMINI_PROXY_PATH || '',
+    GEMINI_PROXY_TARGET: process.env.GEMINI_PROXY_TARGET || 'https://generativelanguage.googleapis.com',
     DEEPSEEK_PROXY_PATH: process.env.DEEPSEEK_PROXY_PATH || '',
     DEEPSEEK_PROXY_TARGET: process.env.DEEPSEEK_PROXY_TARGET || 'https://api.deepseek.com',
     GLM_PROXY_PATH: process.env.GLM_PROXY_PATH || '',
@@ -249,6 +253,7 @@ function buildProxyRoutes(env) {
     ['VLLM_PROXY_PATH', 'VLLM_PROXY_TARGET'],
     ['OPENAI_PROXY_PATH', 'OPENAI_PROXY_TARGET'],
     ['CLAUDE_PROXY_PATH', 'CLAUDE_PROXY_TARGET'],
+    ['GEMINI_PROXY_PATH', 'GEMINI_PROXY_TARGET'],
     ['DEEPSEEK_PROXY_PATH', 'DEEPSEEK_PROXY_TARGET'],
     ['GLM_PROXY_PATH', 'GLM_PROXY_TARGET'],
     ['KIMI_PROXY_PATH', 'KIMI_PROXY_TARGET'],

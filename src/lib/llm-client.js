@@ -469,10 +469,11 @@ function _truncationRetryPolicy() {
 function _providerErrorText(body) {
   try {
     const parsed = JSON.parse(body);
-    const error = parsed?.error ?? parsed;
+    const root = Array.isArray(parsed) ? parsed[0] : parsed;
+    const error = root?.error ?? root;
     const message = typeof error === 'string' ? error : error?.message;
     if (typeof message !== 'string' || !message.trim()) return body;
-    const kind = [error?.type, error?.code].find((value) => typeof value === 'string' && value);
+    const kind = [error?.type, error?.status, error?.code].find((value) => typeof value === 'string' && value);
     return kind ? `${message.trim()} [${kind}]` : message.trim();
   } catch {
     return body;
@@ -1387,6 +1388,12 @@ export async function testConnection(config) {
   }
 
   const data = await response.json();
-  const models = (data.data || []).map((m) => ({ id: m.id }));
+  // Google AI Studio's OpenAI-compatible /models list prefixes ids with
+  // `models/` while chat/images requests use the bare model id.
+  const models = (data.data || []).map((m) => ({
+    id: m && m.owned_by === 'google' && typeof m.id === 'string'
+      ? m.id.replace(/^models\//, '')
+      : m.id,
+  }));
   return { connected: true, models };
 }

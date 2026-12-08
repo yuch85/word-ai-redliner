@@ -13,7 +13,7 @@ const {
 
 describe('providers catalog', () => {
   test('exposes the expected provider ids in a stable order', () => {
-    expect(KNOWN_PROVIDERS).toEqual(['ollama', 'vllm', 'openai', 'claude', 'deepseek', 'glm', 'kimi', 'minimax', 'minimax-cn', 'zhongkeyu', 'openrouter', 'siliconflow', 'custom']);
+    expect(KNOWN_PROVIDERS).toEqual(['ollama', 'vllm', 'openai', 'claude', 'gemini', 'deepseek', 'glm', 'kimi', 'minimax', 'minimax-cn', 'zhongkeyu', 'openrouter', 'siliconflow', 'custom']);
   });
 
   test('every preset has label, url, apiPath, and model', () => {
@@ -38,6 +38,7 @@ describe('providers catalog', () => {
   test('cloud presets point at their documented API prefixes', () => {
     expect(PROVIDER_PRESETS.openai.apiPath).toBe('/v1');
     expect(PROVIDER_PRESETS.claude.apiPath).toBe('/v1');
+    expect(PROVIDER_PRESETS.gemini.apiPath).toBe('/v1beta/openai');
     expect(PROVIDER_PRESETS.deepseek.apiPath).toBe('/v1');
     expect(PROVIDER_PRESETS.kimi.apiPath).toBe('/v1');
     expect(PROVIDER_PRESETS.minimax.apiPath).toBe('/v1');
@@ -52,6 +53,7 @@ describe('providers catalog', () => {
   test('cloud presets reference a key portal and local ones do not', () => {
     expect(PROVIDER_PRESETS.openai.keyHint).toContain('openai.com');
     expect(PROVIDER_PRESETS.claude.keyHint).toContain('anthropic.com');
+    expect(PROVIDER_PRESETS.gemini.keyHint).toContain('aistudio.google.com');
     expect(PROVIDER_PRESETS.deepseek.keyHint).toContain('deepseek.com');
     expect(PROVIDER_PRESETS.glm.keyHint).toContain('bigmodel.cn');
     expect(PROVIDER_PRESETS.kimi.keyHint).toContain('moonshot.cn');
@@ -79,6 +81,14 @@ describe('providers catalog', () => {
     // The Messages API is a different wire format from chat completions.
     expect(PROVIDER_PRESETS.claude.apiFormat).toBe('anthropic');
     expect(PROVIDER_PRESETS.claude.staticOk).toBe(true);
+
+    // Google AI Studio exposes an OpenAI-compatible /v1beta/openai surface
+    // with browser CORS support.
+    expect(PROVIDER_PRESETS.gemini.url).toBe('https://generativelanguage.googleapis.com');
+    expect(PROVIDER_PRESETS.gemini.proxyUrl).toBe('/gemini');
+    expect(PROVIDER_PRESETS.gemini.apiPath).toBe('/v1beta/openai');
+    expect(PROVIDER_PRESETS.gemini.model).toContain('gemini');
+    expect(PROVIDER_PRESETS.gemini.staticOk).toBe(true);
   });
 
   test('MiniMax exposes separate international and China presets', () => {
@@ -122,6 +132,7 @@ describe('providers catalog', () => {
     // api.openai.com is the exception: no CORS headers, so it keeps its
     // absolute URL here but is marked staticOk:false like the local presets.
     expect(PROVIDER_PRESETS.claude.url).toBe('https://api.anthropic.com');
+    expect(PROVIDER_PRESETS.gemini.url).toBe('https://generativelanguage.googleapis.com');
     expect(PROVIDER_PRESETS.deepseek.url).toBe('https://api.deepseek.com');
     expect(PROVIDER_PRESETS.glm.url).toBe('https://open.bigmodel.cn');
     expect(PROVIDER_PRESETS.kimi.url).toBe('https://api.moonshot.cn');
@@ -130,7 +141,7 @@ describe('providers catalog', () => {
     expect(PROVIDER_PRESETS.zhongkeyu.url).toBe('https://zhongkeyu.com');
     expect(PROVIDER_PRESETS.openrouter.url).toBe('https://openrouter.ai');
     expect(PROVIDER_PRESETS.siliconflow.url).toBe('https://api.siliconflow.cn');
-    for (const id of ['claude', 'deepseek', 'glm', 'kimi', 'minimax', 'minimax-cn', 'zhongkeyu', 'openrouter', 'siliconflow']) {
+    for (const id of ['claude', 'gemini', 'deepseek', 'glm', 'kimi', 'minimax', 'minimax-cn', 'zhongkeyu', 'openrouter', 'siliconflow']) {
       expect(PROVIDER_PRESETS[id].staticOk).toBe(true);
     }
   });
@@ -153,6 +164,7 @@ describe('providers catalog', () => {
     // at the proxy path (dead there, but honest about needing a relay).
     const cfg = defaultProviderConfig('https://scilence2022.github.io');
     expect(cfg.claude.url).toBe('https://api.anthropic.com');
+    expect(cfg.gemini.url).toBe('https://generativelanguage.googleapis.com');
     expect(cfg.deepseek.url).toBe('https://api.deepseek.com');
     expect(cfg.glm.url).toBe('https://open.bigmodel.cn');
     expect(cfg.kimi.url).toBe('https://api.moonshot.cn');
@@ -173,6 +185,7 @@ describe('providers catalog', () => {
       const cfg = defaultProviderConfig(origin);
       expect(cfg.openai.url).toBe('/openai');
       expect(cfg.claude.url).toBe('/claude');
+      expect(cfg.gemini.url).toBe('/gemini');
       expect(cfg.deepseek.url).toBe('/deepseek');
       expect(cfg.glm.url).toBe('/glm');
       expect(cfg['minimax-cn'].url).toBe('/minimax-cn');

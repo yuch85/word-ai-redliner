@@ -491,3 +491,50 @@ describe('Claude model capabilities', () => {
     expect(getModelCapabilities('custom', 'claude-opus-5-5').id).toBe('generic');
   });
 });
+
+describe('Gemini (Google AI Studio) capabilities', () => {
+  test.each([
+    ['gemini-4-neon', 'gemini-4-xhigh', ['default', 'low', 'medium', 'high', 'xhigh']],
+    ['gemini-4-hydrogen', 'gemini-4-xhigh', ['default', 'low', 'medium', 'high', 'xhigh']],
+    ['gemini-4-carbon', 'gemini-4', ['default', 'low', 'medium', 'high']],
+    ['gemini-3.8-flash', 'gemini-3', ['default', 'minimal', 'low', 'medium', 'high']],
+    ['gemini-3.5-flash-lite', 'gemini-3', ['default', 'minimal', 'low', 'medium', 'high']],
+    ['gemini-2.5-flash', 'gemini-2.5', ['default', 'none', 'low', 'medium', 'high']],
+    ['gemini-2.5-pro', 'gemini-2.5', ['default', 'none', 'low', 'medium', 'high']],
+  ])('matches %s', (model, id, values) => {
+    const profile = getModelCapabilities('gemini', model);
+    expect(profile.id).toBe(id);
+    expect(profile.options.map((option) => option.value)).toEqual(values);
+  });
+
+  test('maps reasoning_effort levels and blocks disabling thinking on Gemini 3/4', () => {
+    const g4Neon = getModelCapabilities('gemini', 'gemini-4-neon');
+    expect(buildThinkingRequest(g4Neon, 'xhigh')).toEqual({ reasoning_effort: 'xhigh' });
+    expect(buildThinkingRequest(g4Neon, 'minimal')).toEqual({ reasoning_effort: 'low' });
+    expect(buildThinkingRequest(g4Neon, 'off')).toEqual({});
+    expect(buildThinkingRequest(g4Neon, 'none')).toEqual({});
+    expect(isTemperatureSupported(g4Neon, 'high')).toBe(true);
+
+    const g3Flash = getModelCapabilities('gemini', 'gemini-3.8-flash');
+    expect(buildThinkingRequest(g3Flash, 'minimal')).toEqual({ reasoning_effort: 'minimal' });
+    expect(buildThinkingRequest(g3Flash, 'high')).toEqual({ reasoning_effort: 'high' });
+    expect(buildThinkingRequest(g3Flash, 'off')).toEqual({});
+  });
+
+  test('Gemini 2.5 supports disabling thinking via none/off', () => {
+    const g25 = getModelCapabilities('gemini', 'gemini-2.5-flash');
+    expect(buildThinkingRequest(g25, 'none')).toEqual({ reasoning_effort: 'none' });
+    expect(buildThinkingRequest(g25, 'off')).toEqual({ reasoning_effort: 'none' });
+    expect(buildThinkingRequest(g25, 'medium')).toEqual({ reasoning_effort: 'medium' });
+  });
+
+  test('unknown models on the gemini provider fall back to the Gemini 4 profile', () => {
+    expect(getModelCapabilities('gemini', 'gemini-future-5').id).toBe('gemini-4');
+  });
+
+  test('gateway providers match explicit Gemini model ids', () => {
+    expect(getModelCapabilities('openrouter', 'google/gemini-3.8-flash').id).toBe('gemini-3');
+    expect(getModelCapabilities('zhongkeyu', 'gemini-4-neon').id).toBe('gemini-4-xhigh');
+    expect(getModelCapabilities('custom', 'gemini-2.5-pro').id).toBe('gemini-2.5');
+  });
+});

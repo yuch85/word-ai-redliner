@@ -25,6 +25,7 @@ const {
 
 describe('docker-server proxy target validation', () => {
     test.each([
+        ['GEMINI', '/gemini', 'https://generativelanguage.googleapis.com'],
         ['OPENROUTER', '/openrouter', 'https://openrouter.ai'],
         ['SILICONFLOW', '/siliconflow', 'https://api.siliconflow.cn'],
     ])('%s routes remain opt-in and accept their configured target', (provider, proxyPath, target) => {
@@ -211,7 +212,7 @@ describe('docker-server LLM proxy path validation', () => {
         expect(decoy.hits).toEqual([]);
     });
 
-    test.each(['OPENROUTER', 'SILICONFLOW'])('%s opt-in route reaches its configured upstream', async (provider) => {
+    test.each(['GEMINI', 'OPENROUTER', 'SILICONFLOW'])('%s opt-in route reaches its configured upstream', async (provider) => {
         const proxyPath = `/${provider.toLowerCase()}`;
         const [route] = buildProxyRoutes({
             [`${provider}_PROXY_PATH`]: proxyPath,

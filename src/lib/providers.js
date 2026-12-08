@@ -129,6 +129,19 @@ export const PROVIDER_PRESETS = {
     staticOk: true,
     apiFormat: 'anthropic',
   },
+  // Google AI Studio exposes an OpenAI-compatible surface under
+  // /v1beta/openai that accepts both legacy AIza... keys and the newer AQ....
+  // authorization keys as Bearer tokens and returns CORS headers for public
+  // origins (verified).
+  gemini: {
+    label: 'Gemini (Google AI Studio)',
+    url: 'https://generativelanguage.googleapis.com',
+    proxyUrl: '/gemini',
+    apiPath: '/v1beta/openai',
+    model: 'gemini-3.8-flash',
+    keyHint: 'aistudio.google.com',
+    staticOk: true,
+  },
   deepseek: {
     label: 'DeepSeek',
     url: 'https://api.deepseek.com',

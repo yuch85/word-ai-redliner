@@ -181,13 +181,13 @@ again; Claric does not reset a revision-bearing range to make a fallback work.
 
 ## Models, Privacy & Safety
 
-**Chat presets:** Ollama, vLLM, OpenAI, Claude (Anthropic), DeepSeek, Zhipu GLM,
-Moonshot Kimi, MiniMax (international), MiniMax China, 中科大模型 (zhongkeyu.com),
-OpenRouter, SiliconFlow, and Custom (OpenAI-compatible).
+**Chat presets:** Ollama, vLLM, OpenAI, Claude (Anthropic), Gemini (Google AI Studio),
+DeepSeek, Zhipu GLM, Moonshot Kimi, MiniMax (international), MiniMax China,
+中科大模型 (zhongkeyu.com), OpenRouter, SiliconFlow, and Custom (OpenAI-compatible).
 
-**Image presets:** OpenAI Images, Zhipu CogView, MiniMax Images, 中科云 Images
-(zhongkeyu.com), OpenRouter Images, SiliconFlow Images, and Custom
-(OpenAI-compatible). Chat and image
+**Image presets:** OpenAI Images, Gemini Images (AI Studio), Zhipu CogView,
+MiniMax Images, 中科云 Images (zhongkeyu.com), OpenRouter Images,
+SiliconFlow Images, and Custom (OpenAI-compatible). Chat and image
 configuration are independent. An API-compatible endpoint must also support
 the selected model and request format; not every model offered by a gateway
 supports every Claric operation. Current defaults live in
@@ -985,6 +985,8 @@ provider paths by default; example files may opt into routes explicitly.
 | `OPENAI_PROXY_TARGET` | `https://api.openai.com` | OpenAI upstream |
 | `CLAUDE_PROXY_PATH` | disabled / `/claude` (dev) | Enable Anthropic proxy |
 | `CLAUDE_PROXY_TARGET` | `https://api.anthropic.com` | Anthropic upstream |
+| `GEMINI_PROXY_PATH` | disabled / `/gemini` (dev) | Enable Google AI Studio (Gemini) proxy |
+| `GEMINI_PROXY_TARGET` | `https://generativelanguage.googleapis.com` | Google AI Studio / Gemini upstream |
 | `DEEPSEEK_PROXY_PATH` | disabled / `/deepseek` (dev) | Enable DeepSeek proxy |
 | `DEEPSEEK_PROXY_TARGET` | `https://api.deepseek.com` | DeepSeek upstream |
 | `GLM_PROXY_PATH` | disabled / `/glm` (dev) | Enable Zhipu proxy |

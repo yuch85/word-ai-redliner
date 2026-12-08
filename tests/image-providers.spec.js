@@ -65,6 +65,7 @@ describe('imageSizesFor', () => {
 describe('defaultImageProviderConfig origin adaptation', () => {
   test('a static host uses absolute API origins for proxy-backed providers', () => {
     const cfg = defaultImageProviderConfig(STATIC_ORIGIN);
+    expect(cfg.gemini.url).toBe('https://generativelanguage.googleapis.com');
     expect(cfg.glm.url).toBe('https://open.bigmodel.cn');
     expect(cfg.minimax.url).toBe('https://api.minimax.io');
     // OpenRouter and SiliconFlow also default to their absolute origins on
@@ -79,6 +80,7 @@ describe('defaultImageProviderConfig origin adaptation', () => {
   test('a locally served origin uses same-origin proxy paths', () => {
     for (const origin of ['', 'http://localhost:3000']) {
       const cfg = defaultImageProviderConfig(origin);
+      expect(cfg.gemini.url).toBe('/gemini');
       expect(cfg.glm.url).toBe('/glm');
       expect(cfg.minimax.url).toBe('/minimax');
       expect(cfg.openrouter.url).toBe('/openrouter');
@@ -181,5 +183,16 @@ describe('preset request-shape metadata', () => {
     expect(IMAGE_PROVIDER_PRESETS.zhongkeyu.model.length).toBeGreaterThan(0);
     expect(IMAGE_PROVIDER_PRESETS.zhongkeyu.responseFormat).toBe('dall-e-b64');
     expect(IMAGE_PROVIDER_PRESETS.zhongkeyu.label).toContain('中科云');
+  });
+
+  test('Gemini Images targets Google AI Studio OpenAI-compatible images/generations', () => {
+    expect(IMAGE_PROVIDER_PRESETS.gemini.apiFormat).toBe('openai-images');
+    expect(IMAGE_PROVIDER_PRESETS.gemini.apiPath).toBe('/v1beta/openai');
+    expect(IMAGE_PROVIDER_PRESETS.gemini.url).toBe('https://generativelanguage.googleapis.com');
+    expect(IMAGE_PROVIDER_PRESETS.gemini.proxyUrl).toBe('/gemini');
+    expect(IMAGE_PROVIDER_PRESETS.gemini.keyHint).toContain('aistudio.google.com');
+    expect(IMAGE_PROVIDER_PRESETS.gemini.staticOk).toBe(true);
+    expect(IMAGE_PROVIDER_PRESETS.gemini.model).toContain('gemini');
+    expect(IMAGE_PROVIDER_PRESETS.gemini.responseFormat).toBe('dall-e-b64');
   });
 });

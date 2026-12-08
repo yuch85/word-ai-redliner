@@ -17,6 +17,7 @@
  * - https://platform.openai.com/docs/api-reference/chat/create
  * - https://platform.claude.com/docs/en/build-with-claude/effort
  * - https://docs.anthropic.com/en/docs/build-with-claude/extended-thinking
+ * - https://ai.google.dev/gemini-api/docs/openai
  *
  * @module model-capabilities
  */
@@ -191,6 +192,33 @@ const PROFILE_OPTIONS = {
         makeOption('low', 'Low (4K tokens)'),
         makeOption('medium', 'Medium (8K tokens)'),
         makeOption('high', 'High (16K tokens)'),
+    ]),
+    gemini4Xhigh: freezeOptions([
+        makeOption('default', 'Default'),
+        makeOption('low', 'Low'),
+        makeOption('medium', 'Medium'),
+        makeOption('high', 'High'),
+        makeOption('xhigh', 'Extra high'),
+    ]),
+    gemini4: freezeOptions([
+        makeOption('default', 'Default'),
+        makeOption('low', 'Low'),
+        makeOption('medium', 'Medium'),
+        makeOption('high', 'High'),
+    ]),
+    gemini3: freezeOptions([
+        makeOption('default', 'Default'),
+        makeOption('minimal', 'Minimal'),
+        makeOption('low', 'Low'),
+        makeOption('medium', 'Medium'),
+        makeOption('high', 'High'),
+    ]),
+    gemini25: freezeOptions([
+        makeOption('default', 'Default'),
+        makeOption('none', 'None'),
+        makeOption('low', 'Low'),
+        makeOption('medium', 'Medium'),
+        makeOption('high', 'High'),
     ]),
 };
 
@@ -521,6 +549,45 @@ const CLAUDE_LEGACY_PROFILE = makeProfile({
     hint: 'This Claude model has no thinking dial; only Temperature applies (range 0-1).',
 });
 
+// Gemini OpenAI compatibility maps reasoning_effort to thinking_level (Gemini
+// 3/4) or thinking_budget (Gemini 2.5). Thinking can be disabled with `none`
+// only on Gemini 2.5; Gemini 3/4 reject `none`.
+const GEMINI_4_XHIGH_PROFILE = makeProfile({
+    id: 'gemini-4-xhigh',
+    protocol: 'openai-reasoning-effort',
+    options: PROFILE_OPTIONS.gemini4Xhigh,
+    defaultLevel: 'default',
+    aliases: { minimal: 'low', off: 'default', none: 'default' },
+    hint: 'Gemini 4 Hydrogen/Neon supports Low through Extra high reasoning; thinking cannot be disabled.',
+});
+
+const GEMINI_4_PROFILE = makeProfile({
+    id: 'gemini-4',
+    protocol: 'openai-reasoning-effort',
+    options: PROFILE_OPTIONS.gemini4,
+    defaultLevel: 'default',
+    aliases: { minimal: 'low', off: 'default', none: 'default' },
+    hint: 'Gemini 4 supports Low, Medium, and High reasoning; thinking cannot be disabled.',
+});
+
+const GEMINI_3_PROFILE = makeProfile({
+    id: 'gemini-3',
+    protocol: 'openai-reasoning-effort',
+    options: PROFILE_OPTIONS.gemini3,
+    defaultLevel: 'default',
+    aliases: { off: 'default', none: 'default' },
+    hint: 'Gemini 3 supports Minimal, Low, Medium, and High reasoning; thinking cannot be disabled.',
+});
+
+const GEMINI_25_PROFILE = makeProfile({
+    id: 'gemini-2.5',
+    protocol: 'openai-reasoning-effort',
+    options: PROFILE_OPTIONS.gemini25,
+    defaultLevel: 'default',
+    aliases: { off: 'none', minimal: 'low' },
+    hint: 'Gemini 2.5 maps reasoning_effort to a thinking budget and supports None to disable thinking.',
+});
+
 const PROVIDER_ALIASES = Object.freeze({
     'minimax-cn': 'minimax',
 });
@@ -687,6 +754,27 @@ const PROFILE_MATCHERS = [
         profile: CLAUDE_LEGACY_PROFILE,
         matcher: /(?:^|[/:._-])claude[-_. ]?3(?:[^0-9a-z]|$)/i,
     },
+    // Gemini profiles (direct Google AI Studio endpoint and OpenAI-compatible gateways).
+    {
+        providers: ['gemini', 'custom', 'zhongkeyu', 'openrouter'],
+        profile: GEMINI_4_XHIGH_PROFILE,
+        matcher: /(?:^|[/:._-])gemini[-_. ]?4[-_. ]?(?:neon|hydrogen)(?:[^a-z]|$)/i,
+    },
+    {
+        providers: ['gemini', 'custom', 'zhongkeyu', 'openrouter'],
+        profile: GEMINI_4_PROFILE,
+        matcher: /(?:^|[/:._-])gemini[-_. ]?4(?:[^0-9a-z]|$)/i,
+    },
+    {
+        providers: ['gemini', 'custom', 'zhongkeyu', 'openrouter'],
+        profile: GEMINI_3_PROFILE,
+        matcher: /(?:^|[/:._-])gemini[-_. ]?3(?:[._-][0-9]+)?(?:[^0-9a-z]|$)/i,
+    },
+    {
+        providers: ['gemini', 'custom', 'zhongkeyu', 'openrouter'],
+        profile: GEMINI_25_PROFILE,
+        matcher: /(?:^|[/:._-])gemini[-_. ]?2[._-]?5(?:[^0-9a-z]|$)/i,
+    },
 ];
 
 /**
@@ -697,6 +785,7 @@ const PROFILE_MATCHERS = [
 const PROVIDER_FALLBACK_PROFILES = Object.freeze({
     openai: OPENAI_LEGACY_PROFILE,
     claude: CLAUDE_EFFORT_PROFILE,
+    gemini: GEMINI_4_PROFILE,
 });
 
 /**

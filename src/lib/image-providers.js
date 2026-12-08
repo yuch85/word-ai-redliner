@@ -86,6 +86,21 @@ export const IMAGE_PROVIDER_PRESETS = {
         apiFormat: 'openai-images',
         responseFormat: 'dall-e-b64',
     },
+    // Google AI Studio's OpenAI-compatible /v1beta/openai/images/generations
+    // endpoint accepts AIza... and AQ.... keys as Bearer tokens, returns CORS
+    // headers for public origins (verified), and requires response_format=
+    // 'b64_json' (rejecting 'url').
+    gemini: {
+        label: 'Gemini Images (AI Studio)',
+        url: 'https://generativelanguage.googleapis.com',
+        proxyUrl: '/gemini',
+        apiPath: '/v1beta/openai',
+        model: 'gemini-3.1-flash-image',
+        keyHint: 'aistudio.google.com',
+        staticOk: true,
+        apiFormat: 'openai-images',
+        responseFormat: 'dall-e-b64',
+    },
     glm: {
         label: 'Zhipu CogView',
         url: 'https://open.bigmodel.cn',
